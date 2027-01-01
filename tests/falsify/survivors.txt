@@ -1497,11 +1497,11 @@ project.sh:logic-flip:15f4a7c0463047b253a27a586dd4bffdf9d28cd3
     list as the `&&` did; one that ended with 0 and printed nothing would fail
     one step later, at `> ""`, unseen in the group's 2>/dev/null.
 
-GROUP: project.sh prj_env_change — `|| true` turned into `&& true` after the grep that takes the wizard's comment out
-project.sh:logic-flip:544fd9ab5af7ad3db2cd23fb85f84569857d95ed
-    if [[ "$key" == SANDBOX_WORKDIR ]]; then LC_ALL=C grep -avxF -- "$_proj_workdir_note" "$tmpd/read" > "$tmpd/old" || true
+GROUP: project.sh prj_env_change — `|| true` turned into `&& true` after the grep that takes the wizard's comments out
+project.sh:logic-flip:da435aa7f6b01a48b9b5c1f80c5334b156022adc
+    if [[ "$key" == SANDBOX_WORKDIR ]]; then LC_ALL=C grep -avxF -e "$_proj_workdir_note" -e "$_proj_workdir_elsewhere" -- "$tmpd/read" > "$tmpd/old" || true
   damaged:  `|| true` becomes `&& true`.
-  EQUIVALENT: grep ends with 1 where that comment was all there was, and has
+  EQUIVALENT: grep ends with 1 where those comments were all there was, and has
     then written what it is to write, nothing. A failure on the left of `&&`
     does not trigger errexit, nor does the `if` whose body ended so, and every
     caller has prj_env_change in a condition, where errexit is off anyway. The
