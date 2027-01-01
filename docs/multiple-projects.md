@@ -255,6 +255,7 @@ Containers work in /home/you/dev/bookstore now. After the move they can
 | Good for | one project whose container files move out of it | several repositories in one container, side by side |
 | Containers work in | the project, as before | the new folder |
 | Written into `sandbox.local.env` | `SANDBOX_WORKDIR=/home/you/dev/bookstore` | the project, in `EXTRA_MOUNTS` |
+| Taken out of `sandbox.env` | `SANDBOX_WORKDIR=..`, which would be the new folder then | nothing |
 | Both folders may have one name | yes | no: both would be `/workspace/bookstore` |
 
 With `--yes` and neither option it is 2, as it always was.

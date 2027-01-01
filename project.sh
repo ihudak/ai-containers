@@ -1814,11 +1814,13 @@ _prj_mounts_rewrite() { _prj_env_rewrite "$1" EXTRA_MOUNTS emit_env_list "$2"; }
 # prj_env_change <dot> <key> <value> [check|write] [<file>]: gives <key> that value in
 # <dot>/sandbox.local.env, or the <file> there, made if absent, or takes it out for an empty
 # one; then a file with nothing left in it goes. EXTRA_MOUNTS is written as a list,
-# SANDBOX_WORKDIR with the comment that the wizard puts above it, where it names a folder.
+# SANDBOX_WORKDIR with the comment that the wizard puts above it, where it names a folder, and
+# with the wizard's other one in its place, where it goes out of sandbox.env.
 # Read, checked and written as prj_add_mount does it: the launcher has to read back <value>,
 # and every other key as it was, or nothing is written (rc 1, said). With check, all but the
 # write.
 _prj_line_none() { :; }
+_prj_line_elsewhere() { printf '%s\n' "$_proj_workdir_elsewhere"; }
 _prj_line_workdir() {
   if [[ "$2" != .. ]]; then printf '%s\n' "$_proj_workdir_note"; fi
   printf '%s=%s\n' "$1" "$2"
@@ -1840,7 +1842,9 @@ prj_env_change() {
     else cat "$tmpd/read" > "$tmpd/old"; fi
   fi
   case "$key" in EXTRA_MOUNTS) writer=emit_env_list ;; SANDBOX_WORKDIR) writer=_prj_line_workdir ;; esac
-  [[ -n "$value" ]] || writer=_prj_line_none
+  if [[ -z "$value" ]]; then
+    if [[ "$key|${5:-}" == 'SANDBOX_WORKDIR|sandbox.env' ]]; then writer=_prj_line_elsewhere; else writer=_prj_line_none; fi
+  fi
   _prj_env_rewrite "$tmpd/old" "$key" "$writer" "$value" > "$tmpd/new" || bad=1
   if [[ "$(_prj_env_dump "$tmpd/old" "$key")" != "$(_prj_env_dump "$tmpd/new" "$key")" ]]; then bad=1; fi
   if [[ "$(_prj_env_get "$tmpd/new" "$key")" != "$value" ]]; then bad=1; fi
@@ -2401,11 +2405,16 @@ cmd_mv() {
   if [[ -n "$works" ]]; then q_opt=" $works"; fi
   # The new sandbox.local.env: what is to stand there is tried here, before anything moves.
   # Where the line goes, containers work in the folder that the setup lies in from now on
-  # (unsaid: its sandbox.env has to say so first).
-  local workdir_to="" unsaid=""
+  # (unsaid: its sandbox.env has to say so first). And where they go on in the project, a
+  # sandbox.env that says so (said) would hide that the line was lost (project-init.sh).
+  local workdir_to="" unsaid="" said=""
   if [[ -n "$keep" ]]; then
     workdir_to="$old_root"
-    if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "$old_root" check; then printf '       Nothing was changed.\n' >&2; exit 1; fi
+    if [[ -e "$src_dot/sandbox.env" ]] && ! prj_works_unsaid "$src_dot"; then said=1; fi
+    if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "$old_root" check \
+       || { [[ -n "$said" ]] && ! prj_env_change "$src_dot" SANDBOX_WORKDIR "" check sandbox.env; }; then
+      printf '       Nothing was changed.\n' >&2; exit 1
+    fi
   elif [[ -n "$home" || ( -z "$apart" && -n "$wd" ) ]]; then
     if prj_works_unsaid "$src_dot"; then unsaid=1; fi
     if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "" check \
@@ -2768,7 +2777,8 @@ cmd_mv() {
     fi
   fi
   #    Where containers work: SANDBOX_WORKDIR, and an entry for the folder that is it now.
-  #    sandbox.env first: cut short behind it, the next run still finds the line that goes.
+  #    sandbox.env first: cut short behind it, the next run still finds the line that goes,
+  #    and a launch meanwhile says that no project folder is set.
   if [[ -n "$unsaid" ]]; then
     if ! prj_env_change "$new_dot" SANDBOX_WORKDIR .. write sandbox.env; then
       printf 'ERROR: %s/sandbox.env does not say yet that containers work in the project (see above), and\n' "$t_ndot" >&2
@@ -2776,6 +2786,14 @@ cmd_mv() {
       exit 1
     fi
     printf 'Wrote SANDBOX_WORKDIR=.. into %s/sandbox.env.\n' "$t_ndot"
+  fi
+  if [[ -n "$said" ]]; then
+    if ! prj_env_change "$new_dot" SANDBOX_WORKDIR "" write sandbox.env; then
+      printf 'ERROR: %s/sandbox.env still says that containers work in %s (see above), and\n' "$t_ndot" "$t_new" >&2
+      printf '       the registry is not changed; fix that and run ./project.sh mv %s %s%s again.\n' "$q_old" "$q_new" "$q_opt" >&2
+      exit 1
+    fi
+    printf 'Took SANDBOX_WORKDIR=.. out of %s/sandbox.env.\n' "$t_ndot"
   fi
   if [[ -n "$keep" || -n "$home" || ( -z "$apart" && -n "$wd" ) ]] && ! prj_env_change "$new_dot" SANDBOX_WORKDIR "$workdir_to" write \
      || { [[ -n "$dropped" ]] && ! prj_env_change "$new_dot" EXTRA_MOUNTS "$list_to" write; }; then
