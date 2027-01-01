@@ -567,6 +567,9 @@ proj_env_get() {
 # The comment above that line, which the wizard writes and project.sh mv takes along.
 # shellcheck disable=SC2034  # read by project-init.sh and project.sh
 _proj_workdir_note='# The project that containers work in. These container files lie in a folder of their own.'
+# What the sandbox.env of such a folder has in the place of SANDBOX_WORKDIR=.., which there is
+# the folder of the launcher: a launch that had lost the line above worked in that one.
+_proj_workdir_elsewhere='# SANDBOX_WORKDIR is in sandbox.local.env, since these container files lie in a folder of their own.'
 
 # proj_untilde PATH — PATH with the home folder for a leading ~, as sandbox.sh takes one.
 proj_untilde() {

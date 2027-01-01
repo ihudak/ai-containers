@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- **A launch says so if no project folder is set.** If the container files lie in a
+  folder of their own, one line in `sandbox.local.env` names the project. Without that
+  line, a container worked in the folder of the container files, which can have the name
+  of the project, and nothing was said: `sandbox.env` still had `SANDBOX_WORKDIR=..`.
+  `project-init.sh` no longer writes that there. Now such a container starts in an empty
+  `/workspace`, with `WARNING: no project folder is set`. If you want to work without a
+  project folder, write `SANDBOX_WORKDIR=` into `sandbox.local.env`, with nothing behind
+  it, and the warning goes. Container files that you have now keep the `..` until you run
+  `project-init.sh` for them again. Run `./sync-to-projects.sh` to have the warning.
+- **`./project.sh mv` back into a project leaves it with its project folder.** If
+  `sandbox.env` had no `SANDBOX_WORKDIR`, the next container had no project at all. Now
+  `mv` writes `SANDBOX_WORKDIR=..` there, and says so.
+
 ## v0.15.0 — 2027-01-01
 
 Several containers of one project can now work at the same time without changing

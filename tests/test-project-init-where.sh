@@ -105,6 +105,10 @@ taken "$W/mine" "  … also where that is written with ~, by a link"
 ASK='Where should the container files go?'
 P_NEEDS=$'IMAGE_NAME=bookstore-ai-container\nSANDBOX_WORKDIR=..'
 workdir_of() { command grep '^SANDBOX_WORKDIR=' "$1/.ai-containers/sandbox.local.env" 2>/dev/null; }
+# What sandbox.env says of it: of a folder of its own `..` is never the project, and a launch
+# that had lost the line in sandbox.local.env worked there, without a word.
+shared_workdir_of() { command grep '^SANDBOX_WORKDIR=' "$1/.ai-containers/sandbox.env" 2>/dev/null; }
+ELSEWHERE='# SANDBOX_WORKDIR is in sandbox.local.env, since these container files lie in a folder of their own.'
 newworld; mkdir -p "$P/src"; printf 'hi\n' > "$P/README"; git init -q "$P" 2>/dev/null; before="$(files_of "$P")"
 N="$D/workspace/bookstore"
 wiz_tty "$P"$'\n\n\n'"$REST"
@@ -112,7 +116,8 @@ check "at a terminal, Enter twice puts the files into the folder that is propose
   '[[ "$rc" == 0 && -z "$unasked" && -x "$N/.ai-containers/runme.sh" && -f "$N/.ai-containers/sandbox.sh" ]]' "rc=$rc $out"
 check "  … the question shows both places" 'says "$ASK" && says "  1) in a folder of their own: $N " && has "  2) in the project:           $P/.ai-containers"' "$out"
 check "  … the project stands in sandbox.local.env, once, and nowhere else" \
-  '[[ "$(workdir_of "$N")" == "SANDBOX_WORKDIR=$P" ]] && command grep -qx "SANDBOX_WORKDIR=\.\." "$N/.ai-containers/sandbox.env"' "$(workdir_of "$N")"
+  '[[ "$(workdir_of "$N")" == "SANDBOX_WORKDIR=$P" && -z "$(shared_workdir_of "$N")" ]]' "$(workdir_of "$N") $(shared_workdir_of "$N")"
+check "  … and sandbox.env says where that is" 'command grep -qxF -- "$ELSEWHERE" "$N/.ai-containers/sandbox.env"' "$(< "$N/.ai-containers/sandbox.env")"
 check "  … the image has the name of the project" 'command grep -qx "IMAGE_NAME=bookstore-ai-container" "$N/.ai-containers/sandbox.env"'
 check "  … the folder is registered, and the project is not" '[[ "$(registered)" == "$N" ]]' "$(registered)"
 check "  … nothing in the project has changed, its .gitignore neither" '[[ "$(files_of "$P")" == "$before" ]]' "$(diff <(files_of "$P") <(printf "%s\n" "$before") | head -5)"
@@ -136,6 +141,8 @@ check "  … and at the one for the folder" \
 newworld; mkdir -p "$P"; wiz_tty "$P"$'\n2\n'"$REST"; tty_rc="$rc"; there="$(files_of "$P")"
 newworld; mkdir -p "$P"; wiz "$P"$'\n'"$REST"
 check "answer 2 gives, file by file, what a run without a terminal gives" '[[ "$tty_rc$rc" == 00 && -n "$there" && "$(files_of "$P")" == "$there" ]]' "$(diff <(files_of "$P") <(printf "%s\n" "$there") | head -5)"
+check "  … sandbox.env says there that containers work in the project" \
+  '[[ "$(shared_workdir_of "$P")" == "SANDBOX_WORKDIR=.." ]] && ! command grep -qF "SANDBOX_WORKDIR is in" "$P/.ai-containers/sandbox.env"' "$(< "$P/.ai-containers/sandbox.env")"
 check "without a terminal nothing is asked, and the files are in the project" '[[ "$(registered)" == "$P" ]] && ! says "$ASK" && [[ -z "$(workdir_of "$P")" ]]' "$(registered) $out"
 check "  … and no other setup is spoken of, where there is none" '! says "has container files in"' "$out"
 newworld; mkdir -p "$H/shop"; wiz $'~/shop\n'"$REST"
@@ -231,6 +238,9 @@ printf '# mine\nSANDBOX_WORKDIR=~/dev/shop\nEXTRA_MOUNTS="/x"\n' > "$H/dev/boxes
 wiz $'\n'"$REST" "$H/dev/boxes/shop-box"
 check "a second run on a setup made by hand keeps the project it names, as it was written" \
   '[[ "$rc" == 0 ]] && stays "$H/dev/boxes/shop-box" "SANDBOX_WORKDIR=~/dev/shop" && command grep -qx "IMAGE_NAME=shop-ai-container" "$H/dev/boxes/shop-box/.ai-containers/sandbox.env"' "rc=$rc $out"
+S="$H/dev/boxes/shop-box"; printf 'SANDBOX_WORKDIR=..\n' >> "$S/.ai-containers/sandbox.env"; wiz $'\n'"$AGAIN" "$S"
+check "  … and takes a .. out of its sandbox.env, which an older wizard wrote, with no word of it" \
+  '[[ "$rc" == 0 && -z "$(shared_workdir_of "$S")" ]] && ! says "dropped SANDBOX_WORKDIR" && [[ "$(command grep -cxF -- "$ELSEWHERE" "$S/.ai-containers/sandbox.env")" == 1 ]]' "rc=$rc $(< "$S/.ai-containers/sandbox.env")"
 wiz_tty $'\n'"$AGAIN" "$H/dev/shop"
 check "  … also when the project is given, at a terminal" '[[ "$rc" == 0 && ! -e "$H/dev/shop/.ai-containers" ]] && stays "$H/dev/boxes/shop-box" "SANDBOX_WORKDIR=~/dev/shop"' "rc=$rc $out"
 rm -rf "${H:?}/dev/shop"; wiz $'\n'"$AGAIN" "$H/dev/boxes/shop-box"

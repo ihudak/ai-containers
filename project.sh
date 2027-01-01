@@ -1811,16 +1811,20 @@ _prj_env_rewrite() {
 # _prj_mounts_rewrite <file> <list>: the same for EXTRA_MOUNTS, by emit_env_list's lines.
 _prj_mounts_rewrite() { _prj_env_rewrite "$1" EXTRA_MOUNTS emit_env_list "$2"; }
 
-# prj_env_change <dot> <key> <value> [check|write]: gives <key> that value in
-# <dot>/sandbox.local.env, made if absent, or takes it out for an empty one; then a file
-# with nothing left in it goes. EXTRA_MOUNTS is written as a list, SANDBOX_WORKDIR with the
-# comment that the wizard puts above it. Read, checked and written as prj_add_mount does it:
-# the launcher has to read back <value>, and every other key as it was, or nothing is
-# written (rc 1, said). With check, all but the write.
+# prj_env_change <dot> <key> <value> [check|write] [<file>]: gives <key> that value in
+# <dot>/sandbox.local.env, or the <file> there, made if absent, or takes it out for an empty
+# one; then a file with nothing left in it goes. EXTRA_MOUNTS is written as a list,
+# SANDBOX_WORKDIR with the comment that the wizard puts above it, where it names a folder.
+# Read, checked and written as prj_add_mount does it: the launcher has to read back <value>,
+# and every other key as it was, or nothing is written (rc 1, said). With check, all but the
+# write.
 _prj_line_none() { :; }
-_prj_line_workdir() { printf '%s\n%s=%s\n' "$_proj_workdir_note" "$1" "$2"; }
+_prj_line_workdir() {
+  if [[ "$2" != .. ]]; then printf '%s\n' "$_proj_workdir_note"; fi
+  printf '%s=%s\n' "$1" "$2"
+}
 prj_env_change() {
-  local dot="$1" key="$2" value="$3" mode="${4:-}" file="$1/sandbox.local.env" tmpd perms writer="" bad=0
+  local dot="$1" key="$2" value="$3" mode="${4:-}" file="$1/${5:-sandbox.local.env}" tmpd perms writer="" bad=0
   _prj_load_init || { printf 'ERROR: %s could not be loaded.\n' "$(_ac_term "${_here}/project-init.sh")" >&2; return 1; }
   tmpd="$(mktemp -d)" && [[ -n "$tmpd" ]] || { _prj_no_tmp folder "$key is not changed in $(_ac_term "$file")"; return 1; }
   : > "$tmpd/old"; perms="$(_perms_new)"
@@ -1832,7 +1836,7 @@ prj_env_change() {
     fi
     perms="$_proj_perms"
     # The wizard's comment goes with the line it is about, and comes back with it.
-    if [[ "$key" == SANDBOX_WORKDIR ]]; then LC_ALL=C grep -avxF -- "$_proj_workdir_note" "$tmpd/read" > "$tmpd/old" || true
+    if [[ "$key" == SANDBOX_WORKDIR ]]; then LC_ALL=C grep -avxF -e "$_proj_workdir_note" -e "$_proj_workdir_elsewhere" -- "$tmpd/read" > "$tmpd/old" || true
     else cat "$tmpd/read" > "$tmpd/old"; fi
   fi
   case "$key" in EXTRA_MOUNTS) writer=emit_env_list ;; SANDBOX_WORKDIR) writer=_prj_line_workdir ;; esac
@@ -1851,6 +1855,13 @@ prj_env_change() {
     if (( bad )); then rm -rf "$tmpd"; printf 'ERROR: could not write %s.\n' "$(_ac_term "$file")" >&2; return 1; fi
   fi
   rm -rf "$tmpd"
+}
+
+# prj_works_unsaid <dot>: there is a sandbox.env, and no launch gets from it that containers
+# work in the project, as in a setup that lay in a folder of its own (project-init.sh).
+prj_works_unsaid() {
+  [[ -e "$1/sandbox.env" || -L "$1/sandbox.env" ]] || return 1
+  [[ -z "$( unset SANDBOX_WORKDIR; load_env_defaults "$1/sandbox.env" 2>/dev/null || true; printf '%s' "${SANDBOX_WORKDIR-}" )" ]]
 }
 
 # prj_add_mount <dot> <path> [check|write] [copy]: add <path> to EXTRA_MOUNTS in
@@ -2389,12 +2400,18 @@ cmd_mv() {
   # place, and --yes alone would mount the project beside.
   if [[ -n "$works" ]]; then q_opt=" $works"; fi
   # The new sandbox.local.env: what is to stand there is tried here, before anything moves.
-  local workdir_to=""
+  # Where the line goes, containers work in the folder that the setup lies in from now on
+  # (unsaid: its sandbox.env has to say so first).
+  local workdir_to="" unsaid=""
   if [[ -n "$keep" ]]; then
     workdir_to="$old_root"
     if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "$old_root" check; then printf '       Nothing was changed.\n' >&2; exit 1; fi
   elif [[ -n "$home" || ( -z "$apart" && -n "$wd" ) ]]; then
-    if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "" check; then printf '       Nothing was changed.\n' >&2; exit 1; fi
+    if prj_works_unsaid "$src_dot"; then unsaid=1; fi
+    if ! prj_env_change "$src_dot" SANDBOX_WORKDIR "" check \
+       || { [[ -n "$unsaid" ]] && ! prj_env_change "$src_dot" SANDBOX_WORKDIR .. check sandbox.env; }; then
+      printf '       Nothing was changed.\n' >&2; exit 1
+    fi
   fi
   # An EXTRA_MOUNTS entry for <new-dir> itself, where <new-dir> becomes the working folder:
   # what an earlier mv added, on the way back. Two mounts of one name would refuse each
@@ -2751,6 +2768,15 @@ cmd_mv() {
     fi
   fi
   #    Where containers work: SANDBOX_WORKDIR, and an entry for the folder that is it now.
+  #    sandbox.env first: cut short behind it, the next run still finds the line that goes.
+  if [[ -n "$unsaid" ]]; then
+    if ! prj_env_change "$new_dot" SANDBOX_WORKDIR .. write sandbox.env; then
+      printf 'ERROR: %s/sandbox.env does not say yet that containers work in the project (see above), and\n' "$t_ndot" >&2
+      printf '       the registry is not changed; fix that and run ./project.sh mv %s %s%s again.\n' "$q_old" "$q_new" "$q_opt" >&2
+      exit 1
+    fi
+    printf 'Wrote SANDBOX_WORKDIR=.. into %s/sandbox.env.\n' "$t_ndot"
+  fi
   if [[ -n "$keep" || -n "$home" || ( -z "$apart" && -n "$wd" ) ]] && ! prj_env_change "$new_dot" SANDBOX_WORKDIR "$workdir_to" write \
      || { [[ -n "$dropped" ]] && ! prj_env_change "$new_dot" EXTRA_MOUNTS "$list_to" write; }; then
     printf 'ERROR: %s/sandbox.local.env does not say yet where containers work (see above), and the\n' "$t_ndot" >&2

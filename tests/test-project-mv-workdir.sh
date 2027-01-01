@@ -17,11 +17,12 @@ cp -p "$REPO_DIR/project-init.sh" "$ENG/project-init.sh"   # emit_env_list, the 
 # mine [<sandbox.local.env text>]: the project dev/bookstore, with more in it than its setup;
 # $N is the folder of the same name that it moves to
 mine() {
-  world; A="$W/dev/bookstore"; N="$W/dev/workspace/bookstore"; mkproj "$A" $'IMAGE_NAME=img-a\n' "${1-}"
+  world; A="$W/dev/bookstore"; N="$W/dev/workspace/bookstore"; mkproj "$A" $'IMAGE_NAME=img-a\nSANDBOX_WORKDIR=..\n' "${1-}"
   printf 'hi\n' > "$A/README"; cp "$ENG/projects.conf" "$TMP/conf.before"; BEFORE="$(tree "$A/.ai-containers")"
 }
 tree() { ( cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3 ); }
 lenv() { cat "$1/.ai-containers/sandbox.local.env" 2>/dev/null; }
+senv() { cat "$1/.ai-containers/sandbox.env" 2>/dev/null; }
 gets() { ( cd / && source "$P" && prj_env "$1/.ai-containers" "$2" ); }              # <root> <KEY>: as its launcher reads it
 stayed() { [[ "$(tree "$A/.ai-containers")" == "$BEFORE" && ! -e "$N/.ai-containers" ]] && cmp -s "$ENG/projects.conf" "$TMP/conf.before"; }
 NOTE='# The project that containers work in. These container files lie in a folder of their own.'
@@ -171,6 +172,29 @@ apart '~/w/dev/bookstore'; mvrun "$A" "$PR" --yes; rc=$?; rm -f "$HOME/w"
 ok "  … and back into it" eval '[[ "$rc" == 0 && -z "$(lenv "$PR")" && -f "$PR/.ai-containers/runme.sh" && ! -e "$A" ]]'
 apart "" $'SANDBOX_MODE=open\n'; mvrun "$A" "$PR" --yes; rc=$?
 ok "back into the project, the rest of sandbox.local.env stays" eval '[[ "$rc" == 0 && "$(lenv "$PR")" == SANDBOX_MODE=open ]]'
+# sandbox.env of a folder of its own does not say where containers work (project-init.sh). Back in
+# the project it has to: with the line gone from sandbox.local.env, a launch had no project at all.
+# In sandbox.env, which git can keep for the team, and not in this machine's file.
+ELSEWHERE='# SANDBOX_WORKDIR is in sandbox.local.env, since these container files lie in a folder of their own.'
+apart; printf 'IMAGE_NAME=img-a\n%s\n# mine\n' "$ELSEWHERE" > "$A/.ai-containers/sandbox.env"; mvrun "$A" "$PR" --yes; rc=$?
+ok "  … and sandbox.env says from then on that containers work there" \
+  eval '[[ "$rc" == 0 && "$(senv "$PR")" == $'"'IMAGE_NAME=img-a\\n# mine\\nSANDBOX_WORKDIR=..'"' && "$(gets "$PR" SANDBOX_WORKDIR)" == "$(phys "$PR")" ]]'
+ok "  … which is said" hasx "Wrote SANDBOX_WORKDIR=.. into $PR/.ai-containers/sandbox.env."
+apart; printf 'IMAGE_NAME=img-a\nSANDBOX_WORKDIR=..\n' > "$A/.ai-containers/sandbox.env"; mvrun "$A" "$PR" --yes; rc=$?
+ok "  … where it does already, it stays as it is, and nothing is said" \
+  eval '[[ "$rc" == 0 && "$(senv "$PR")" == $'"'IMAGE_NAME=img-a\\nSANDBOX_WORKDIR=..'"' ]] && lacks "Wrote SANDBOX_WORKDIR"'
+apart; printf 'IMAGE_NAME=img-a\nSANDBOX_WORKDIR=/gone\n' > "$A/.ai-containers/sandbox.env"; mvrun "$A" "$PR" --yes; rc=$?
+ok "  … and a path there, which no launch takes from that file, gives way to it" \
+  eval '[[ "$rc" == 0 && "$(senv "$PR")" == $'"'IMAGE_NAME=img-a\\nSANDBOX_WORKDIR=..'"' ]]'
+apart; mvrun "$A" "$N" --yes; rc=$?
+ok "  … and to another folder of its own, nothing is written there" eval '[[ "$rc" == 0 && "$(senv "$N")" == IMAGE_NAME=img-a ]]'
+apart; mv "$A/.ai-containers/sandbox.env" "$TMP/theirs.env"; ln -s "$TMP/theirs.env" "$A/.ai-containers/sandbox.env"; BEFORE="$(tree "$A/.ai-containers")"
+refuses "  … nor back into it where sandbox.env is a link, and cannot say so" "sandbox.env is a link" "$A" "$PR" --yes
+apart; rm "$A/.ai-containers/sandbox.env"; mvrun "$A" "$PR" --yes; rc=$?
+ok "  … and no sandbox.env is made where there was none" eval '[[ "$rc" == 0 && ! -e "$PR/.ai-containers/sandbox.env" && -z "$(lenv "$PR")" ]]'
+world; A="$W/dev/bookstore"; mkproj "$A" $'IMAGE_NAME=img-a\n' "SANDBOX_WORKDIR=$A"$'\n'; printf 'hi\n' > "$A/README"; mvrun "$A" "$W/box" --mount-old --yes; rc=$?
+ok "a project that names itself by its path, and by nothing else, works in the new folder after --mount-old" \
+  eval '[[ "$rc" == 0 && "$(gets "$W/box" SANDBOX_WORKDIR)" == "$(phys "$W/box")" && "$(lenv "$W/box")" == "EXTRA_MOUNTS=\"$A\"" ]]'
 apart; refuses "a setup of its own folder is not moved into its project further down" "lies in" "$A" "$PR/box" --yes
 apart; refuses "  … nor to a folder that holds the project" "holds" "$A" "$W/dev" --yes
 apart; rm -r "${PR:?}"; refuses "  … nor into it while it is not there, as on a drive that is not mounted" "lies in" "$A" "$PR/box" --yes
