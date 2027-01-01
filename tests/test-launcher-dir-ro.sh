@@ -3448,5 +3448,28 @@ VAULT_PATH="$V98r" launch "$LAUNCHER" "$TMP/app"
 rm -f "$R98"; if [[ -e "$TMP/rec98.bak" ]]; then mv "$TMP/rec98.bak" "$R98"; fi
 rm -rf "$V98" "$TMP/obs98-old" "$TMP/zz98-old" "$TMP/dash98-old" "$TMP/comma98" "$V98c" "$V98w" "$V98n" "$V98l" "$TMP/away98" "$V98r" "$W98" "$TMP/l98"
 
+# ── T101: a launch with no project folder says so ───────────────────────────
+# Without SANDBOX_WORKDIR a container worked in an empty /workspace, and nothing said that the
+# line was lost. Left out on purpose it is set, and empty.
+NOFOLDER='WARNING: no project folder is set, so this container works in /workspace itself.'
+says101() { grep -aqxF -- "$NOFOLDER" "$ERR"; }
+envs101() { printf '%s' "$1" > "$LAUNCHER/sandbox.env"; printf '%s' "$2" > "$LAUNCHER/sandbox.local.env"; }
+envs101 "" ""; launch "$LAUNCHER" ""
+[[ "$LAUNCH_RC" == 0 ]] && says101 && grep -qx '/workspace' "$CAPTURE" && ! grep -qE ':/workspace/(proj|app)(:|$)' <<<"$(mounts)" \
+  && grep -aqF 'SANDBOX_WORKDIR=' "$ERR" \
+  && pass "T101 a launch with no project folder goes on, and says so" \
+  || fail "T101 no project folder (rc=$LAUNCH_RC; $(grep -aE 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '))"
+bad101=""
+envs101 $'SANDBOX_WORKDIR=..\n' ""; launch "$LAUNCHER" ""; if [[ "$LAUNCH_RC" != 0 ]] || says101; then bad101+=" shared"; fi
+envs101 "" "SANDBOX_WORKDIR=$TMP/app"$'\n'; launch "$LAUNCHER" ""; if [[ "$LAUNCH_RC" != 0 ]] || says101; then bad101+=" local"; fi
+envs101 "" ""; launch "$LAUNCHER" "$TMP/app"; if [[ "$LAUNCH_RC" != 0 ]] || says101; then bad101+=" argument"; fi
+SANDBOX_WORKDIR="$TMP/app" launch "$LAUNCHER" ""; if [[ "$LAUNCH_RC" != 0 ]] || says101; then bad101+=" shell"; fi
+[[ -z "$bad101" ]] && pass "T101 … and says nothing where one is set, in whatever way" || fail "T101 said where a folder is set:$bad101"
+envs101 $'SANDBOX_WORKDIR=..\n' $'SANDBOX_WORKDIR=\n'; launch "$LAUNCHER" ""
+[[ "$LAUNCH_RC" == 0 ]] && ! says101 && ! grep -qF "$PROJ:/workspace/proj" <<<"$(mounts)" \
+  && pass "T101 … nor where it is set to nothing, which is none on purpose" \
+  || fail "T101 set to nothing (rc=$LAUNCH_RC; $(grep -aE 'ERROR|WARNING' "$ERR" | head -2 | tr '\n' ' '))"
+rm -f "$LAUNCHER/sandbox.env" "$LAUNCHER/sandbox.local.env"
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

@@ -1301,8 +1301,8 @@ CONTAINER_MEMORY=${container_memory}
 CONTAINER_MEMORY_RESERVATION=${container_memory_reservation}
 CONTAINER_MEMORY_SWAP=${container_memory_swap}
 SANDBOX_MODE=${prev_mode}
-SANDBOX_WORKDIR=..
 EOF
+  if [[ -n "$workdir" ]]; then printf '%s\n' "$_proj_workdir_elsewhere"; else printf 'SANDBOX_WORKDIR=..\n'; fi
   if (( ${#kept_env[@]} )); then
     printf '# Kept from the previous sandbox.env:\n'
     printf '%s\n' "${kept_env[@]}"

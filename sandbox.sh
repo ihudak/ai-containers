@@ -116,7 +116,9 @@ Positional [primary] — selects the working directory inside the container:
               also list it in REPOS it must be :rw or :rwcopy (not :ro).
   <host-path> A host directory, bind-mounted at /workspace/<basename> (rw) and
               used as the working dir.
-  (omitted)   The working dir is the /workspace umbrella itself.
+  (omitted)   The working dir is SANDBOX_WORKDIR (below). Where that is not set either,
+              it is the /workspace umbrella itself, and the launch says so; an empty
+              SANDBOX_WORKDIR= means that on purpose.
 
 With no arguments, mode and working dir default to SANDBOX_MODE / SANDBOX_WORKDIR
 (from sandbox.env / sandbox.local.env); a positional arg or inline env var wins.
@@ -13063,6 +13065,13 @@ case "$command" in
     _copies_runme_note
     if [[ "$_copies_mode" != off || -n "$_copies_want" ]]; then
       _launch_copies_lib
+    fi
+    # Set to nothing, it is left out on purpose; not set at all, the line that named the
+    # project may be lost, and the container would be there as if nothing were wrong.
+    if [[ -z "${2:-}" && -z "${SANDBOX_WORKDIR+set}" ]]; then
+      printf 'WARNING: no project folder is set, so this container works in /workspace itself.\n' >&2
+      printf '         To set one: SANDBOX_WORKDIR=/path/to/project in sandbox.local.env. If you want none,\n' >&2
+      printf '         write SANDBOX_WORKDIR= there, with nothing behind it, and this is not said again.\n' >&2
     fi
     run_container "$command" "${2:-${SANDBOX_WORKDIR:-}}"
     ;;
