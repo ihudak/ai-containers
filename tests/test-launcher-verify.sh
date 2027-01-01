@@ -179,7 +179,7 @@ changed() { LC_ALL=C stat -c '%.9Z' "$1"; }
 later() { printf '%s.%s' "$(( ${1%.*} + 1 ))" "${1#*.}"; }
 near() { printf '%s%s' "${1%?}" "$(( (${1: -1} + 1) % 10 ))"; }   # a nanosecond off
 said() { tr '\n' ' ' <<<"$out"; }
-# times_case <the manifest's> [<when> <things> <destination>]...: with numbers that did not arrive. Every
+# times_case <the manifest's> [<when> <things> <destination>]...: with numbers that did not arrive, or with $ANCHOR. Every
 # time is asked for in the C locale, or a German one would have a comma in it, and no wait is a real one.
 times_case() {
   printf '%s\0' "$@" > "$RUN/times"; : > "$TMP/slept"; rm -f "$TMP/late" "$TMP/locale"
@@ -190,10 +190,12 @@ times_case() {
     stat() {
       [[ "$2" == %d:%i || "${LC_ALL:-}" == C ]] || : > "$TMP/locale"
       # LATE: what is seen of this one at the first look is from before its last change.
+      # GONE: this one is there when it is asked for its time, and not any more when for its number.
+      [[ "$2" != %d:%i || "${!#}" != "${GONE:-}" ]] || return 1
       if [[ "${!#}" == "${LATE:-}" && ! -e "$TMP/late" ]]; then : > "$TMP/late"; printf 'last changed at 1.000000001\n'
       else command stat "$@"; fi
     }
-    AI_LAUNCHER_ANCHOR=999999:999999 verify_launcher_mounts
+    AI_LAUNCHER_ANCHOR="${ANCHOR:-999999:999999}" AI_LAUNCHER_LIST="${LIST:-}" verify_launcher_mounts
     printf 'rc=%s\n' "$?" ) 2>&1
 }
 passes() { [[ "$out" == rc=0 ]] && pass "by the times: $1" || fail "by the times: $1 (got: $(said))"; }   # and with not a word
@@ -249,6 +251,43 @@ else
   out="$(times_case "$listed" - - "$B/two" "$one" "$things" "$B/one" - - "$B/empty")"
   [[ "$out" == *'NOTE: 2 of the launcher mounts are not verified'*'rc=0' && "$out" != *ERROR* ]] && pass "by the times: those whose disk does not say it are counted in a NOTE" || fail "by the times: those whose disk does not say it (got: $(said))"
   out="$(times_case "$listed" - - "$B/two" 1.000000001 - "$B/empty")"; refuses "  … and another one that is something else refuses all the same" "$B/empty"
+  # Docker Desktop on a Mac passes on the inode, though not the device: then that has to be right as well, for
+  # what is on the disk of the verify directory. (Its device is 77 on the Mac here, and another one in there.)
+  ino_of() { local id; id="$(p_dev_ino "$1")"; printf '%s' "${id#* }"; }
+  numbered() { printf '%s\0' "$@" > "$RUN/manifest"; listed="$(changed "$RUN/manifest")"; }           # <device> <inode> <destination>...
+  by_number() { [[ "$out" == *"ERROR: $2 is not the directory it was checked as (expected the number $3, got the number $4)"*'refusing to'* && "$out" != *'rc=0'* ]] && pass "by the number: $1" || fail "by the number: $1 (got: $(said))"; }
+  ANCHOR="77:$(ino_of "$RUN")" LIST="$(ino_of "$RUN/manifest")"
+  numbered 77 "$(ino_of "$B/one")" "$B/one" 77 "$(ino_of "$B/file")" "$B/file" 77 "$(ino_of "$B/empty")" "$B/empty"
+  out="$(times_case "$listed" "$one" "$things" "$B/one" "$file" - "$B/file" "$(later "$empty")" mounts "$B/empty")"; passes "with the right numbers besides"
+  out="$(times_case "$listed" "$one" "$things" "$B/two")"; refuses "with the right numbers, and none for that one: another folder" "$B/two"
+  numbered 77 "$(ino_of "$B/two")" "$B/one"
+  out="$(times_case "$listed" "$one" "$things" "$B/one")"; by_number "another folder with the same time is refused, and named" "$B/one" "$(ino_of "$B/two")" "$(ino_of "$B/one")"; waits "" "at once"
+  out="$(times_case "$listed" "$(later "$one")" "sub=$sub" "$B/one")"; by_number "  … and with a thing in it that has the same time" "$B/one" "$(ino_of "$B/two")" "$(ino_of "$B/one")"
+  [[ "$out" == *'If no other container runs: docs/troubleshooting.md, "is not the directory it was checked as"'* ]] && pass "by the number: the refusal names the page" || fail "by the number: the refusal names the page (got: $(said))"
+  numbered 77 "$(ino_of "$B/two")" "$B/empty"
+  out="$(times_case "$listed" "$(later "$empty")" mounts "$B/empty")"; by_number "  … and one that is as empty" "$B/empty" "$(ino_of "$B/two")" "$(ino_of "$B/empty")"
+  numbered 77 "$(ino_of "$B/one")" "$B/one"
+  out="$(times_case "$listed" "$(later "$one")" - "$B/one")"; refuses "with the right number, but another time: refused as before" "$B/one"
+  out="$(GONE="$B/one" times_case "$listed" "$one" "$things" "$B/one")"; by_number "one that is gone before it can be asked for its number: refused, and not without a word" "$B/one" "$(ino_of "$B/one")" ""
+  # A single file by its number only where that of the manifest arrives, too.
+  numbered 77 "$(ino_of "$B/two")" "$B/file"
+  out="$(times_case "$listed" "$file" - "$B/file")"; by_number "another file with the same time" "$B/file" "$(ino_of "$B/two")" "$(ino_of "$B/file")"
+  for k in "" "1$LIST"; do out="$(LIST="$k" times_case "$listed" "$file" - "$B/file")"; passes "with the number of another file, where that of the manifest is $([[ -n "$k" ]] && echo another one in here || echo not told)"; done
+  out="$(GONE="$RUN/manifest" times_case "$listed" "$file" - "$B/file")"; passes "  … or cannot be asked for"
+  numbered 77 "$(ino_of "$B/two")" "$B/one"
+  out="$(LIST="" times_case "$listed" "$one" "$things" "$B/one")"; by_number "  … but a folder is refused there" "$B/one" "$(ino_of "$B/two")" "$(ino_of "$B/one")"
+  # Where no time was to be had, the number decides alone.
+  numbered 77 "$(ino_of "$B/one")" "$B/one" 77 "$(ino_of "$B/two")" "$B/empty" 78 "$(ino_of "$B/two")" "$B/two"
+  out="$(times_case "$listed" - - "$B/one")"; passes "with no time, and the right number"; waits "" "at once"
+  out="$(times_case "$listed" - - "$B/empty")"; by_number "with no time, and another number" "$B/empty" "$(ino_of "$B/two")" "$(ino_of "$B/empty")"
+  out="$(times_case "$listed" - - "$B/two" - - "$B/one")"; [[ "$out" == *'NOTE: 1 of the launcher mounts are not verified'*'rc=0' && "$out" != *ERROR* ]] && pass "by the number: one of another disk that has no time is counted in the NOTE" || fail "by the number: one of another disk with no time (got: $(said))"
+  # From another disk, or where nobody could say it at the launch: by the time alone, as before.
+  numbered 78 "$(ino_of "$B/two")" "$B/one" 0 0 "$B/file"
+  out="$(times_case "$listed" "$one" "$things" "$B/one" "$file" - "$B/file")"; passes "with the number of one on another disk, and of one that has none"
+  # Nor does any number count where that of the verify directory does not arrive.
+  numbered 77 "$(ino_of "$B/two")" "$B/one"; ANCHOR="77:1$(ino_of "$RUN")"   # (that of the manifest is right)
+  out="$(times_case "$listed" "$one" "$things" "$B/one")"; passes "with numbers that are others in here"
+  ANCHOR="" LIST=""; printf '0\0000\0%s\0' "$B/one" > "$RUN/manifest"; listed="$(changed "$RUN/manifest")"
   # The manifest's own says whether such times arrive here at all.
   for k in "$(near "$listed")" "$(later "$listed")" "${listed%.*}" "" x -; do
     out="$(times_case "$k" 1.000000001 - "$B/two")"

@@ -3758,6 +3758,9 @@ container_env_filter() {
         # itself when android-sdk=ON, and with it off they must not arrive at all.
         ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
           why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
+        # And for its check of the mounts, of which the second goes in on a Mac alone.
+        AI_LAUNCHER_ANCHOR|AI_LAUNCHER_LIST)
+          why="the launcher sets $name for the check of the mounts, and container.env does not reach the container's root setup" ;;
         # The same for the entrypoint's refresh of the container's copies.
         AI_CONTAINER_COPIES)
           why="the launcher sets $name when a container works in copies, and container.env does not reach the container's root setup" ;;
@@ -11503,6 +11506,10 @@ run_container() {
       # And what a container on a Mac knows each by. _copy_lock writes it once more.
       _launcher_times_put
       launcher_anchor_env=(-e "AI_LAUNCHER_ANCHOR=${_adev}:${_aino}")
+      # On a Mac the inode of the manifest too: by that the container sees whether that of a single file arrives.
+      if (( ${#_launcher_list[@]} > 0 )) && read -r _ _aino < <(_launcher_dev_ino "$_vdir/manifest"); then
+        launcher_anchor_env+=(-e "AI_LAUNCHER_LIST=$_aino")
+      fi
     else
       printf 'WARNING: could not create %s; launcher mounts will not be verified against\n' "$_vdir" >&2
       printf '         a concurrent-container swap this launch.\n' >&2

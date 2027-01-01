@@ -499,7 +499,11 @@ apply_discovery_firewall() {
 # to move or link a file changes it. So a container cannot bring it about that a
 # folder which it can only read shows a time written down for another one. With two
 # folders in which it can write it can: moving a file from one to the other can give
-# both the same time.
+# both the same time. Docker Desktop on a Mac passes the inode on as it is, though not the
+# device (measured on 4.103.0). So where that of the verify directory arrives, each mount
+# from the same disk has to have its own inode besides; a single file only where that of the
+# manifest arrives as well (AI_LAUNCHER_LIST), since another file sharing could differ in
+# that. For a mount from another disk nobody has seen whether it does.
 # Not by when it was made: on a Mac an older date takes that back, from inside a
 # container, too (measured on Colima), so a container could give one of its own the
 # time of a folder that it can only read, and have that one mounted in its place.
@@ -530,13 +534,22 @@ verify_launcher_mounts() {
     printf 'NOTE: launcher mounts are not verified against a concurrent-container swap: /run/ai-launcher/manifest cannot be read (on an SELinux host with SELINUX_LABEL=keep, label ~/.ai-containers for containers; see docs/troubleshooting.md).\n' >&2
     return 0
   fi
-  local got dev ino dst shown bad=0 by="" want untold=0 when things thing again waited=""
+  local got dev ino dst shown bad=0 by="" want untold=0 when things thing again waited="" files="" number
+  local -A numbers=()
   got="$(stat -c '%d:%i' /run/ai-launcher 2>/dev/null || true)"
   if [[ "$got" == "$AI_LAUNCHER_ANCHOR" ]]; then by="numbers"
   elif [[ -r /run/ai-launcher/times ]]; then
     LC_ALL=C IFS= read -r -d '' want < /run/ai-launcher/times || want=""
     got="$(LC_ALL=C stat -c '%.9Z' /run/ai-launcher/manifest 2>/dev/null || true)"
     if [[ "$want" =~ ^[1-9][0-9]*\.[0-9]{9}$ && "$got" == "$want" ]]; then by="times"; fi
+    got="$(stat -c '%d:%i' /run/ai-launcher 2>/dev/null || true)"
+    if [[ -n "$by" && -n "$got" && "${got#*:}" == "${AI_LAUNCHER_ANCHOR#*:}" ]]; then
+      while LC_ALL=C IFS= read -r -d '' dev && LC_ALL=C IFS= read -r -d '' ino && LC_ALL=C IFS= read -r -d '' dst; do
+        [[ "$dev" != "${AI_LAUNCHER_ANCHOR%%:*}" ]] || numbers["=$dst"]="$ino"
+      done < /run/ai-launcher/manifest
+      got="$(stat -c '%d:%i' /run/ai-launcher/manifest 2>/dev/null || true)"
+      [[ -z "${AI_LAUNCHER_LIST:-}" || "${got#*:}" != "$AI_LAUNCHER_LIST" ]] || files=1
+    fi
   fi
   if [[ -z "$by" ]]; then
     # Nothing to act on there: one line, not an alarm people learn to skip.
@@ -551,9 +564,12 @@ verify_launcher_mounts() {
       want="$dev:$ino"; got="$(stat -c '%d:%i' "$dst" 2>/dev/null || true)"
     else
       LC_ALL=C IFS= read -r -d '' when && LC_ALL=C IFS= read -r -d '' things && LC_ALL=C IFS= read -r -d '' dst || break
-      if [[ "$when$things" == -- ]]; then untold=$((untold + 1)); continue; fi
+      number="${numbers["=$dst"]:-}"; [[ -n "$files" || -d "$dst" ]] || number=""
+      if [[ "$when$things" == -- && -z "$number" ]]; then untold=$((untold + 1)); continue; fi
       want="last changed at $when"
       for again in 1 ""; do
+        # No time is known, but the number is: then that decides.
+        if [[ "$when$things" == -- ]]; then got="$want"; break; fi
         got="$(LC_ALL=C stat -c 'last changed at %.9Z' "$dst" 2>/dev/null || true)"
         [[ "$got" != "$want" ]] || break
         # Nothing was in it but mounts (sandbox.sh: `_launcher_entry()`). Where that is so here as well, it is that
@@ -565,6 +581,9 @@ verify_launcher_mounts() {
         done
         [[ -z "$again" || -n "$waited" ]] || { sleep 2; waited=1; }   # once for all of them
       done
+      if [[ "$got" == "$want" && -n "$number" ]]; then
+        want="the number $number"; got="$(stat -c '%d:%i' "$dst" 2>/dev/null || true)"; got="the number ${got#*:}"
+      fi
     fi
     if [[ "$got" != "$want" ]]; then
       # A destination holds directory names the agent chose, and this goes to
