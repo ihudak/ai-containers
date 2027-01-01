@@ -42,6 +42,8 @@ stop() { [[ $'\n'"$(jobs -pr)"$'\n' != *$'\n'"$1"$'\n'* ]] || kill -KILL "$1"; }
 clean_up() {
   local p
   for p in $(jobs -pr); do stop "$p"; done
+  # A case locks files on a Mac, and one of those nobody can remove.
+  [[ "$OSTYPE" != darwin* ]] || /usr/bin/chflags -R nouchg "${TMP:?}" 2>/dev/null
   command chmod -R u+rwX "${TMP:?}"; command rm -rf "${TMP:?}"
 } 2>/dev/null
 trap '[[ "$BASHPID" == "$TMP_OWNER" ]] && clean_up' EXIT
