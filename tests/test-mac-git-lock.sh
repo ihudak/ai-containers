@@ -389,13 +389,21 @@ case_killed_between() {
   # The launch is killed at the lock itself, right after it: a chflags stands in that kills it then. What is
   # locked by us is on record at every moment, so the next launch finds it.
   world
+  # On macOS 27 a KILL that one of the launcher's own processes sends to its group does not reach all of
+  # it: the launcher and lockf went on (measured). So it is sent by a job that has a group of its own.
+  cat > "$TMP/bin/kill-launcher" <<STAND_IN
+#!/usr/bin/env bash
+set -m
+kill -KILL -- "-\$(cat '$FAKE/group')" &
+wait
+sleep 5
+STAND_IN
   cat > "$TMP/bin/lock-and-die" <<STAND_IN
 #!/usr/bin/env bash
 /usr/bin/chflags "\$@"
-kill -KILL -- "-\$(cat '$FAKE/group')"
-sleep 5
+kill-launcher
 STAND_IN
-  chmod +x "$TMP/bin/lock-and-die"
+  chmod +x "$TMP/bin/kill-launcher" "$TMP/bin/lock-and-die"
   cp "$LAUNCHER/sandbox.sh" "$TMP/whole.sh"
   # shellcheck disable=SC2016  # the launcher's to expand
   in_the_launcher 'eval "$(declare -f _git_locks_on | sed "s#/usr/bin/chflags -h uchg#lock-and-die -h uchg#")"'
@@ -408,7 +416,7 @@ STAND_IN
   is "killed_between: that one was on record, and the next launch takes it off" "0  0" "$RC $(locks) $(records)"
   # And before it: on record, and not locked yet.
   # shellcheck disable=SC2016  # the launcher's to expand
-  in_the_launcher 'eval "$(declare -f _git_locks_on | sed "s#/usr/bin/chflags -h uchg#kill -KILL -- -\$(cat '"'$FAKE/group'"')\\; true#")"'
+  in_the_launcher 'eval "$(declare -f _git_locks_on | sed "s#/usr/bin/chflags -h uchg#kill-launcher#")"'
   in_the_launcher "$(printf 'echo "$$" > %q' "$FAKE/group")"
   set -m; launcher SANDBOX_GIT_LOCK=on restricted .. >"$TMP/out" 2>"$ERR" </dev/null & STARTED=$!; set +m
   over "$STARTED"
