@@ -249,6 +249,22 @@ mine; FAKE_MKTEMP_BAD='.sandbox.local.env.*' FAKE_MKTEMP_HOW=dir mvrun "$A" "$N"
 rm -f "$TMP/bin/mktemp"; hash -r
 ok "mv --keep-workdir that cannot write the line ends with 1, after the move" eval '[[ "$rc" == 1 && -d "$N/.ai-containers" && "$(cat "$ENG/projects.conf")" == "$A" ]]'
 finishes "  … and the command that it prints finishes it"
+# sandbox.env is written first, out of the project and back into it: the line in
+# sandbox.local.env is as it was then, and the registry too.
+fake_mktemp
+mine; FAKE_MKTEMP_BAD='.sandbox.env.*' FAKE_MKTEMP_HOW=dir mvrun "$A" "$N" --keep-workdir --yes; rc=$?
+rm -f "$TMP/bin/mktemp"; hash -r
+ok "  … so does one that cannot take SANDBOX_WORKDIR=.. out of sandbox.env" \
+  eval '[[ "$rc" == 1 && -d "$N/.ai-containers" && -z "$(lenv "$N")" && "$(cat "$ENG/projects.conf")" == "$A" ]] && has_line "sandbox.env still says that containers work in $N"'
+finishes "  … and the command that it prints finishes it"
+fake_mktemp
+apart; FAKE_MKTEMP_BAD='.sandbox.env.*' FAKE_MKTEMP_HOW=dir mvrun "$A" "$PR" --yes; rc=$?
+rm -f "$TMP/bin/mktemp"; hash -r
+ok "  … and mv back into the project that cannot write it there" \
+  eval '[[ "$rc" == 1 && -d "$PR/.ai-containers" && "$(lenv "$PR")" == "SANDBOX_WORKDIR=$PR" && "$(cat "$ENG/projects.conf")" == "$A" ]] && has_line "does not say yet that containers work in the project"'
+( cd "$ENG" && eval "$(again) --yes" ) > "$TMP/out2" 2>&1 < /dev/null; rc=$?
+ok "  … which the command that it prints finishes as well" \
+  eval '[[ "$rc" == 0 && -z "$(lenv "$PR")" && "$(senv "$PR")" == $'"'IMAGE_NAME=img-a\\nSANDBOX_WORKDIR=..'"' && "$(cat "$ENG/projects.conf")" == "$PR" ]]'
 cat > "$TMP/bin/mv" <<'MV'
 #!/usr/bin/env bash
 "$REAL_MV" "$@"; rc=$?
