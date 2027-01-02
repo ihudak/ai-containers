@@ -618,10 +618,11 @@ export FAKE_SESSIONS_LABEL=checked
 [[ -d "$cs_dir" && ! -L "$cs_dir" && "$(p_stat_mode "$cs_dir")" == 700 ]] && mounted "$GROUP_ROOT/.claude" /home/dev/.claude \
   && pass "claude-code: the group's own folder is made before docker makes it as root, and the rest of ~/.claude is the group's" \
   || fail "claude-code: the group's folder ($(ls -ld "$cs_dir" 2>&1); $(cs_shown))"
-# What the group's folder holds is left as it is, and its mode.
+# What the group's folder holds is left as it is, and its mode. The tmpfs is the agent's: yours,
+# or whom SANDBOX_UID and SANDBOX_GID name, as run-all.sh has them where the suite runs as root.
 printf 'old\n' > "$cs_dir/340.json"; chmod 755 "$cs_dir"
 cs_run
-cs_alone && [[ "$(cs_tmpfs)" == "$cs_at:uid=$(id -u),gid=$(id -g),mode=0700 " && "$(cat "$cs_dir/340.json")" == old && "$(p_stat_mode "$cs_dir")" == 755 ]] \
+cs_alone && [[ "$(cs_tmpfs)" == "$cs_at:uid=${SANDBOX_UID:-$(id -u)},gid=${SANDBOX_GID:-$(id -g)},mode=0700 " && "$(cat "$cs_dir/340.json")" == old && "$(p_stat_mode "$cs_dir")" == 755 ]] \
   && pass "claude-code: a folder that is there is not touched" \
   || fail "claude-code: the group's folder was changed ($(ls -la "$cs_dir"); $(cs_shown))"
 rm -r "$cs_dir"
