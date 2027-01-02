@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- **Claude Code sees all its open sessions, also with several containers of one group.**
+  Claude Code keeps a file for each open session in `~/.claude/sessions`, named by the
+  process id. Containers of a group shared this folder, and two of them often have the
+  same process id for Claude Code. Then one wrote over the file of the other, and a
+  session that was open was missing from `claude agents --json`, and from everything that
+  reads it. Now each container has this folder for itself, in memory. Everything else in
+  `~/.claude` stays shared: the login, the settings, the plugins and the conversations.
+  `claude agents --json` now shows the sessions of its own container only. Run
+  `./sync-to-projects.sh`, then `./build.sh`, and launch again, in every project of the
+  group: a container from before goes on using the shared folder, and so does one with an
+  image from before, which a `NOTE:` says at the launch. What lies in there now is left
+  as it is; `docs/groups.md`, *Claude Code's list of open sessions*, says when you can
+  delete it. Case `515-claude-sessions-own-to-each`.
+
 ## v0.15.1 — 2027-01-01
 
 Where the container files lie in a folder of their own, a container no longer works in

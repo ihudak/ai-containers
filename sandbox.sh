@@ -3298,6 +3298,70 @@ _bind_read() {
   return 0
 }
 
+# _lies_below <path> <place>: whether the path, in the container, is the place or below it, by
+# what it says, with . and .. and a doubled / taken as docker takes them.
+_lies_below() {
+  local p="$1"
+  if [[ "$p/" == *//* || "$p/" == */./* || "$p/" == */../* ]]; then p="$(_lex_norm "$p")"; fi
+  [[ "$p/" == "$2"/* ]]
+}
+
+# _lies_aliased <path> <place> <its folder>: whether the path is the place or below it under
+# another name: the directory that holds the place's folder on the host ignores case
+# (_ci_name), and the name there is that folder. Not compared letter by letter, since more
+# than A and a go together (a long s is an s). Whether both names are one in the container
+# is its kernel's to say: a folder of ext4 or tmpfs that ignores case has one entry for both,
+# a Mac's file sharing and WSL's can have one for each (bugs review GIT-41).
+_lies_aliased() {
+  local p c
+  _ci_name "${3%/*}" "${3##*/}" || return 1
+  p="$(_lex_norm "$1")"
+  [[ "$p" == "${2%/*}"/* ]] || return 1
+  c="${p#"${2%/*}"/}"; c="${c%%/*}"
+  [[ "$c" != "${2##*/}" && ! -L "${3%/*}/$c" && "${3%/*}/$c" -ef "$3" ]]
+}
+
+# _mount_below <out> <place> <its folder> <docker flag>...: sets <out> to the first mount among
+# the flags, a volume too, that lands at <place> or below it, under another name as well, as
+# "<source> at <where>"; to nothing where there is none.
+_mount_below() {
+  local -n _mb_out=$1
+  local _mb_at="$2" _mb_dir="$3" _br_src _br_dst _br_opts
+  _mb_out=""; shift 3
+  while (( $# >= 2 )); do
+    if _bind_read "$1" "$2" && { _lies_below "$_br_dst" "$_mb_at" || _lies_aliased "$_br_dst" "$_mb_at" "$_mb_dir"; }; then
+      _mb_out="$_br_src at $_br_dst"; return 0
+    fi
+    shift 2
+  done
+}
+
+# _overlay_drop <out> <ro-flags> <verify-pairs> <place> <its folder>: takes out of what
+# launcher_ro_overlay made each mount at <place> or below it, where a tmpfs lies, and its line
+# for the manifest. With the tmpfs there the container reaches nothing of what they are to
+# protect, and the entrypoint would refuse to start, since it finds the tmpfs in the place of
+# what was checked: no container of the group would start any more, with what an agent can
+# leave there. The same folder in another mount has an overlay of its own, at another place,
+# which stays. Where one lies there under another name (_lies_aliased), nobody can say here
+# whether the tmpfs hides it: nothing is taken out, <out> gets its place, and the caller
+# leaves the tmpfs out.
+_overlay_drop() {
+  local -n _od_out=$1 _od_ro=$2 _od_vrfy=$3
+  local _od_i _br_src _br_dst _br_opts
+  local -a _od_r=() _od_v=()
+  _od_out=""
+  for (( _od_i = 0; _od_i + 1 < ${#_od_ro[@]}; _od_i += 2 )); do
+    _bind_read "${_od_ro[_od_i]}" "${_od_ro[_od_i+1]}"
+    if _lies_below "$_br_dst" "$4"; then continue; fi
+    if _lies_aliased "$_br_dst" "$4" "$5"; then _od_out="$_br_dst"; return 0; fi
+    _od_r+=("${_od_ro[_od_i]}" "${_od_ro[_od_i+1]}")
+  done
+  for (( _od_i = 0; _od_i + 1 < ${#_od_vrfy[@]}; _od_i += 2 )); do
+    _lies_below "${_od_vrfy[_od_i+1]}" "$4" || _od_v+=("${_od_vrfy[_od_i]}" "${_od_vrfy[_od_i+1]}")
+  done
+  _od_ro=(${_od_r[@]+"${_od_r[@]}"}) _od_vrfy=(${_od_v[@]+"${_od_v[@]}"})
+}
+
 # _binds_sure <array of docker's flags>...: right before docker run, each folder
 # and file of this computer in them in the form in which docker makes none that
 # is missing (_bind_sure). Until then the launcher keeps them as _bind_mount_arg
@@ -3762,8 +3826,9 @@ container_env_filter() {
         # itself when android-sdk=ON, and with it off they must not arrive at all.
         ANDROID_HOME|AI_ANDROID_SDK_PACKAGES)
           why="the launcher sets $name when android-sdk=ON in sandbox.conf, and container.env does not reach the container's root setup" ;;
-        # And for its check of the mounts, of which the second goes in on a Mac alone.
-        AI_LAUNCHER_ANCHOR|AI_LAUNCHER_LIST)
+        # And for its checks of the mounts: the second goes in on a Mac alone, and the
+        # third with claude-code=ON.
+        AI_LAUNCHER_ANCHOR|AI_LAUNCHER_LIST|AI_CLAUDE_SESSIONS)
           why="the launcher sets $name for the check of the mounts, and container.env does not reach the container's root setup" ;;
         # The same for the entrypoint's refresh of the container's copies.
         AI_CONTAINER_COPIES)
@@ -11321,6 +11386,45 @@ run_container() {
     agent_tmp_running="?"
   fi
 
+  # ~/.claude/sessions is the container's own, in memory, and gone with it. Claude Code
+  # keeps a file there for each open session, named by its process id alone, and every
+  # container counts those from 1: two of a group wrote into one file, and one can take
+  # another's for a crash's, so sessions were missing from `claude agents --json`. What
+  # the group's folder holds is not touched. It is made here where it is missing, or
+  # docker would make it as root. Where it is a link, docker would set the tmpfs up
+  # wherever that leads in the container, which the agent of another one can choose: the
+  # launch is refused, and the entrypoint looks where the mount landed, should one be put
+  # there after this (entrypoint.sh: `verify_claude_sessions()`). So only an image that says
+  # it has that look gets one (Dockerfile: `LABEL ai-containers.claude-sessions=checked`):
+  # one from before, or one that cannot be asked, shares the folder as it did.
+  #   Nothing else lies there or below, so that nobody has to work out what the tmpfs hides
+  # and what lies on top of it. Where a mount of yours does (a tool's config_dir), the group
+  # shares the folder. And what the guards below mount there is dropped after them.
+  local sessions_env=() sessions_flags=() _cs="" _cs_at="" _cs_by=""
+  if is_enabled claude-code; then
+    _cs="$group_root/.claude/sessions" _cs_at="$dev_home/.claude/sessions"
+    _mount_below _cs_by "$_cs_at" "$_cs" ${output_mount_flags[@]+"${output_mount_flags[@]}"} ${repo_mount_flags[@]+"${repo_mount_flags[@]}"} \
+      ${extra_mount_flags[@]+"${extra_mount_flags[@]}"} ${vault_mount_flags[@]+"${vault_mount_flags[@]}"} ${specs_mount_flags[@]+"${specs_mount_flags[@]}"} \
+      ${docs_mount_flags[@]+"${docs_mount_flags[@]}"} ${arch_mount_flags[@]+"${arch_mount_flags[@]}"} ${config_mount_flags[@]+"${config_mount_flags[@]}"}
+    if [[ -n "$_cs_by" ]]; then
+      printf 'NOTE: the group shares ~/.claude/sessions, as before: %s is mounted there, so this container gets no folder of its own.\n' "$(_term "$_cs_by")" >&2
+      _cs_at=""
+    elif [[ "$(docker image inspect --format '{{index .Config.Labels "ai-containers.claude-sessions"}}' "$image_name" 2>/dev/null)" != checked ]]; then
+      printf 'NOTE: the group shares ~/.claude/sessions, as before: this image does not say that it can give a container its own. ./build.sh ends that.\n' >&2
+      _cs_at=""
+    else
+      if [[ ! -e "$_cs" && ! -L "$_cs" ]]; then ( umask 077; mkdir "$_cs" ) 2>/dev/null || true; fi
+      if [[ -L "$_cs" || ( -e "$_cs" && ! -d "$_cs" ) ]]; then
+        printf 'ERROR: %s is not a directory (a link, or something else), and docker\n' "$(_q "$_cs")" >&2
+        printf '       would mount this container'"'"'s own ~/.claude/sessions wherever it leads; refusing the\n' >&2
+        printf '       launch. Remove it on the host; the next launch makes the directory.\n' >&2
+        exit 1
+      fi
+      sessions_flags=(--tmpfs "$_cs_at:uid=${SANDBOX_UID:-$(id -u)},gid=${SANDBOX_GID:-$(id -g)},mode=0700")
+      sessions_env=(-e "AI_CLAUDE_SESSIONS=$_cs_at")
+    fi
+  fi
+
   # Last, once every bind mount is known: see launcher_ro_overlay.
   # shellcheck disable=SC2034  # launcher_ro_dirs/launcher_rw_srcs: set by launcher_ro_overlay, read through _ro_fifo_search's namerefs
   local launcher_ro_flags=() launcher_verify=() launcher_ro_files=() launcher_ro_dirs=() launcher_rw_srcs=()
@@ -11333,6 +11437,14 @@ run_container() {
     ${docs_mount_flags[@]+"${docs_mount_flags[@]}"} \
     ${arch_mount_flags[@]+"${arch_mount_flags[@]}"} \
     ${config_mount_flags[@]+"${config_mount_flags[@]}"}
+  if [[ -n "$_cs_at" ]]; then
+    _overlay_drop _cs_by launcher_ro_flags launcher_verify "$_cs_at" "$_cs"
+    if [[ -n "$_cs_by" ]]; then
+      printf 'NOTE: the group shares ~/.claude/sessions, as before: what is read-only in it goes by another name of that folder, %s, so this container gets none of its own. Once no container of the group runs, remove %s on the host.\n' \
+        "$(_term "$_cs_by")" "$(_q "$_cs")" >&2
+      sessions_flags=() sessions_env=()
+    fi
+  fi
 
   # A concurrent container on an overlapping writable tree could swap one of the
   # launcher mounts' SOURCES for a symlink between the scan above and the moment
@@ -11631,6 +11743,7 @@ run_container() {
     # 1M window, 6000 at 200K), and over budget descriptions are cut or left out.
     # It overrides that settings fraction, so a host value wins here too.
     -e SLASH_COMMAND_TOOL_CHAR_BUDGET="${SLASH_COMMAND_TOOL_CHAR_BUDGET:-80000}"
+    ${sessions_env[@]+"${sessions_env[@]}"}
     ${git_optional_locks_env[@]+"${git_optional_locks_env[@]}"}
     ${SELF_HEALING_ENABLED:+-e SELF_HEALING_ENABLED="$SELF_HEALING_ENABLED"}
     ${ALLOW_IPV6_BYPASS:+-e ALLOW_IPV6_BYPASS="$ALLOW_IPV6_BYPASS"}
@@ -11711,6 +11824,7 @@ run_container() {
     --add-host=host.docker.internal:host-gateway \
     ${app_env_flags[@]+"${app_env_flags[@]}"} \
     ${port_flags[@]+"${port_flags[@]}"} \
+    ${sessions_flags[@]+"${sessions_flags[@]}"} \
     --cpus="${CONTAINER_CPUS:-1.0}" \
     --memory="$mem_limit" \
     --memory-reservation="$mem_reservation" \

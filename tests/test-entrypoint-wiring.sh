@@ -457,6 +457,71 @@ first="$(grep -nE '^(verify_launcher_mounts|refuse_root_identity|case "\$mode" i
   && pass "refuse_root_identity runs before any mode does anything" \
   || fail "refuse_root_identity wiring (order: $first)"
 
+# ~/.claude/sessions has to be this container's own tmpfs (sandbox.sh: AI_CLAUDE_SESSIONS). Docker
+# sets one up where a link leads, and a container of the group from before this can put one
+# there at the moment of the launch: to /tmp, say, and the firewall's list was the agent's.
+# What counts is where the kernel says that the mount is, whatever stands at the path by now.
+fn="$TMP/verify_claude_sessions.sh" cs_mi="$TMP/cs.mountinfo"
+awk '/^verify_claude_sessions\(\) \{/,/^\}/' "$REPO_DIR/entrypoint.sh" | sed "s#/proc/self/mountinfo#$cs_mi#g" > "$fn"
+grep -qF "$cs_mi" "$fn" && pass "verify_claude_sessions could be extracted, with its list of mounts replaced" \
+  || fail "verify_claude_sessions could be extracted, with its list of mounts replaced"
+cs_mount() {  # <mount point, as the kernel writes it> [<type> [<root>]]: the list of a container with this mount in it
+  printf '%s\n' '812 700 0:95 / / rw,relatime master:301 - overlay overlay rw' '830 812 0:31 /g/.claude /home/dev/.claude rw - btrfs /dev/sda rw' \
+    "831 830 0:120 ${3:-/} $1 rw,nosuid shared:7 master:2 - ${2:-tmpfs} tmpfs rw,mode=700" '840 812 0:99 / /dev rw - tmpfs tmpfs rw' > "$cs_mi"
+}
+# What is at the path, by the number of its device (no link followed): the tmpfs, or not.
+mkdir -p "$TMP/csbin"; printf '#!/bin/sh\n[ "$1" = -c ] && [ "$2" = %%Hd:%%Ld ] && cat "%s"\n' "$TMP/cs.dev" > "$TMP/csbin/stat"; chmod +x "$TMP/csbin/stat"; echo 0:31 > "$TMP/cs.dev"
+cs_check() { env -i HOME="$TMP" PATH="$TMP/csbin:/usr/bin:/bin" ${1:+AI_CLAUDE_SESSIONS="$1"} "$BASH" -c "set -euo pipefail; . '$fn'; verify_claude_sessions; echo reached" 2>&1; }
+cs_ok() { out="$(cs_check "$1")"; [[ "$out" == reached ]] && pass "$2" || fail "$2 (got: $out)"; }
+cs_refused() {
+  local rc=0; out="$(cs_check "$1")" || rc=$?
+  [[ "$rc" != 0 && "$out" != *reached* && "$out" == *"ERROR: $1 is not the folder"*"launch again."* ]] && pass "$2" || fail "$2 (rc=$rc; got: $out)"
+}
+cs_at="$TMP/cs/sessions"; mkdir -p "$cs_at"
+cs_mount "$cs_at"; cs_ok "$cs_at" "a ~/.claude/sessions that is the container's tmpfs lets it start"
+cs_mount /elsewhere; cs_ok "" "no AI_CLAUDE_SESSIONS, as from an older launcher: nothing to check"
+cs_refused "$cs_at" "a tmpfs that landed elsewhere, and a plain folder at the path again, end the start"
+rmdir "$cs_at"; ln -s /proc "$cs_at"
+cs_refused "$cs_at" "a tmpfs that landed elsewhere, and a link to some other mount at the path, end the start"
+cs_mount /tmp; cs_refused "$cs_at" "a tmpfs that landed in /tmp ends the start"
+cs_mount "$cs_at/x"; cs_refused "$cs_at" "a tmpfs below the path is not the one at it"
+cs_mount "$cs_at" ext4; cs_refused "$cs_at" "a mount at the path that is no tmpfs ends the start"
+cs_mount '/home/a\040b\134c\011d\134040/.claude/sessions'
+cs_ok $'/home/a b\\c\td\\040/.claude/sessions' "a blank, a backslash and a tab in the path are read as the kernel writes them"
+cs_refused '/home/a\040b\134c\011d\134040/.claude/sessions' "  … and the kernel's spelling itself is another path"
+# In a folder that ignores case the kernel names the place as it is on the disk (measured).
+cs_mount "${cs_at%/*}/Sessions"; cs_refused "$cs_at" "a tmpfs beside the path, and something else at it, ends the start"
+echo 0:120 > "$TMP/cs.dev"; cs_ok "$cs_at" "a tmpfs that the kernel names in other letters is the one at the path"
+cs_mount "${cs_at%/*}/Sessions" ext4; cs_refused "$cs_at" "  … but no other kind of mount there"
+cs_mount /elsewhere/sessions; cs_refused "$cs_at" "  … and none in another folder"
+# A group that lies on a tmpfs of the host: each mount from it is of the type, and has the number
+# of what is at the path, a link that another container has put there too. Its root is a folder.
+cs_mount "${cs_at%/*}/l" tmpfs /books/.claude/l
+cs_refused "$cs_at" "a folder of a group on a tmpfs, mounted beside the path, is not the container's tmpfs"
+cs_mount "$cs_at" tmpfs /books/.claude/sessions
+cs_refused "$cs_at" "  … nor is one that is mounted at the path itself"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/csbin/stat"; cs_mount "$cs_at"; cs_ok "$cs_at" "the tmpfs at the path is enough where nothing can be told of what is at it"
+rm "$cs_mi"; out="$(cs_check "$cs_at")"; rc=$?
+[[ "$rc" != 0 && "$out" != *reached* ]] && pass "no list of mounts to read ends the start" || fail "no list of mounts to read (rc=$rc; got: $out)"
+first="$(grep -nE '^(verify_claude_sessions|case "\$mode" in)$' "$REPO_DIR/entrypoint.sh" | cut -d: -f2 | tr '\n' ' ')"
+[[ "$first" == "verify_claude_sessions case \"\$mode\" in " ]] \
+  && pass "verify_claude_sessions runs before any mode does anything" || fail "verify_claude_sessions wiring (order: $first)"
+# The launcher asks an image for its label before it gives a container that tmpfs: it has to
+# stand in the Dockerfile that ships this entrypoint, and be the one that the launcher wants.
+cs_label="$(sed -n 's/^LABEL \(ai-containers\.claude-sessions\)=\(.*\)$/\1 \2/p' "$REPO_DIR/Dockerfile")"
+[[ "$cs_label" == "ai-containers.claude-sessions checked" ]] && grep -qx 'COPY entrypoint.sh /entrypoint.sh' "$REPO_DIR/Dockerfile" \
+  && grep -qF "'{{index .Config.Labels \"${cs_label% *}\"}}'" "$REPO_DIR/sandbox.sh" \
+  && pass "the image's label says that its entrypoint has the check, and the launcher asks for it" \
+  || fail "the label of the check (Dockerfile: '$cs_label')"
+# And no image is built with the label where the entrypoint does not call the check.
+cs_run="$(sed -n 's/^RUN \(grep .*verify_claude_sessions .*\)$/\1/p' "$REPO_DIR/Dockerfile")"
+cs_built() { bash -euo pipefail -c "${cs_run//\/entrypoint.sh/"$TMP/cs.entrypoint"}" 2>&1; }
+cp "$REPO_DIR/entrypoint.sh" "$TMP/cs.entrypoint"; out="$(cs_built)"; rc=$?
+sed 's/^verify_claude_sessions$/# verify_claude_sessions/' "$REPO_DIR/entrypoint.sh" > "$TMP/cs.entrypoint"; out2="$(cs_built)"; rc2=$?
+[[ -n "$cs_run" && "$rc" == 0 && -z "$out" && "$rc2" != 0 && "$out2" == *ERROR*ai-containers.claude-sessions* ]] \
+  && pass "the build ends where the entrypoint does not call the check that the label promises" \
+  || fail "the build's look at the entrypoint (RUN '$cs_run': rc=$rc '$out'; without the call rc=$rc2 '$out2')"
+
 # ── the restricted firewall's rules, in order, by EXECUTION ────────────────────
 # apply_restricted_firewall is run with recording iptables/ip6tables, its
 # refresh script replaced and the refresh loop's sleep failing, so it returns.

@@ -79,6 +79,8 @@ EOF
 #!/usr/bin/env bash
 source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 [[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
+# An image that has the label of the check of ~/.claude/sessions, or has another or none, where set.
+if [[ "\$1 \$2" == "image inspect" && "\$*" == *'"ai-containers.claude-sessions"'* && -n "\${FAKE_SESSIONS_LABEL+x}" ]]; then printf '%s\n' "\$FAKE_SESSIONS_LABEL"; exit 0; fi
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
   prev=""
@@ -86,6 +88,10 @@ if [[ "\$1" == "run" ]]; then
     [[ "\$prev" == -e ]] && case "\$a" in *=*) printf '%s\n' "\$a" ;; *) printf '%s=%s\n' "\$a" "\${!a-}" ;; esac
     prev="\$a"
   done > "$CAPTURE.env"
+  # The places the entrypoint compares, each where its mount has to be.
+  for a in "\$@"; do
+    [[ "\$a" != *:/run/ai-launcher:ro ]] || tr '\0' '\n' < "\${a%:/run/ai-launcher:ro}/manifest" > "$CAPTURE.manifest"
+  done
   exit 0
 fi
 exit 1
@@ -572,6 +578,143 @@ DOCKER
 grep -qx -- 'ai-containers-rvm-default:/home/dev/.rvm' "$CAPTURE" && ! grep -qF 'no rvm volume' "$ERR" \
   && pass "ruby on: the group's rvm volume is mounted at ~/.rvm" \
   || fail "ruby on: no rvm mount ($(grep -F rvm "$ERR" | head -1); $(grep -F rvm "$CAPTURE"))"
+teardown
+# ~/.claude/sessions is each container's own: a tmpfs over the group's folder. Claude
+# Code names a file there by its process id alone, which two containers of a group
+# have in common, so one wrote over the other's and sessions vanished from its list.
+# Docker sets the tmpfs up where a link leads, and makes a missing folder as root.
+setup
+unset CONTAINER_CPUS CONTAINER_MEMORY PREVIEW_PORTS SSH_SCOPE_DIR COPILOT_GITHUB_TOKEN REPO_VOLUME_PREFIX
+cs_conf() { printf '%s\n' '# schema-version: 3' alpha=OFF beta=OFF gamma=OFF "$@" > "$SANDBOX_CONF"; }
+cs_dir="$GROUP_ROOT/.claude/sessions" cs_at=/home/dev/.claude/sessions
+cs_tmpfs() { awk 'prev == "--tmpfs" { printf "%s ", $0 } { prev = $0 }' "$CAPTURE"; }
+cs_told() { grep '^AI_CLAUDE_SESSIONS=' "$CAPTURE.env"; }
+cs_run() { : > "$CAPTURE"; : > "$CAPTURE.env"; : > "$CAPTURE.manifest"; run_sandbox "$TMP/app"; }
+# The launch went on, with the tmpfs, and there is nothing else at its place or below it, nor
+# in what the entrypoint compares: it would find the tmpfs there, and refuse to start.
+cs_alone() { [[ "$RC" -eq 0 && "$(cs_tmpfs)" == "$cs_at:"* ]] && ! grep -qE -- ":$cs_at(/|:)" "$CAPTURE" && ! grep -qE -- "^$cs_at(/|\$)" "$CAPTURE.manifest"; }
+cs_shared() { [[ "$RC" -eq 0 && -s "$CAPTURE" && -z "$(cs_tmpfs)$(cs_told)" ]]; }
+cs_shown() { printf 'rc=%s; %s; manifest: %s; %s' "$RC" "$(grep -F "$cs_at" "$CAPTURE" | tr '\n' ' ')" "$(grep -F "$cs_at" "$CAPTURE.manifest" | tr '\n' ' ')" "$(grep -F sessions "$ERR" | tr '\n' ' ')"; }
+cs_launcher() { mkdir -p "$1"; : > "$1/sandbox.sh"; : > "$1/sandbox-common.sh"; }
+cs_conf claude-code=ON
+# Only for an image whose entrypoint looks where the tmpfs landed, which its label says. With
+# any other the group shares the folder as before, a link and all, and one line says so.
+mkdir -p "$GROUP_ROOT/.claude"
+for v in none other unasked; do
+  case "$v" in none) export FAKE_SESSIONS_LABEL="" ;; other) export FAKE_SESSIONS_LABEL="<no value>" ;; unasked) unset FAKE_SESSIONS_LABEL ;; esac
+  cs_run; cs_first=no; if cs_shared && [[ ! -e "$cs_dir" ]] && grep -q '^NOTE: .*~/.claude/sessions.* does not say that it can .*\./build\.sh' "$ERR"; then cs_first=yes; fi
+  ln -s /tmp "$cs_dir"; cs_run; rm "$cs_dir"
+  [[ "$cs_first" == yes ]] && cs_shared && mounted "$GROUP_ROOT/.claude" /home/dev/.claude \
+    && pass "claude-code: an image without the check ($v) gets no tmpfs, and the launch says so and goes on" \
+    || fail "claude-code: an image without the check, $v (first: $cs_first; then $(cs_shown))"
+done
+export FAKE_SESSIONS_LABEL=checked
+( umask 022; SANDBOX_UID=4242 SANDBOX_GID=4343 cs_run; printf '%s' "$RC" > "$TMP/cs.rc" )
+[[ "$(cat "$TMP/cs.rc")" == 0 && "$(cs_tmpfs)" == "$cs_at:uid=4242,gid=4343,mode=0700 " ]] \
+  && pass "claude-code: the container gets a ~/.claude/sessions of its own, the sandbox user's alone" \
+  || fail "claude-code: no ~/.claude/sessions of its own (rc=$(cat "$TMP/cs.rc"); tmpfs: '$(cs_tmpfs)')"
+[[ "$(cs_told)" == "AI_CLAUDE_SESSIONS=$cs_at" ]] && ! grep -qF build.sh <(grep -F sessions "$ERR") \
+  && pass "claude-code: the container's start-up is told which folder to check" || fail "claude-code: AI_CLAUDE_SESSIONS ('$(cs_told)')"
+[[ -d "$cs_dir" && ! -L "$cs_dir" && "$(p_stat_mode "$cs_dir")" == 700 ]] && mounted "$GROUP_ROOT/.claude" /home/dev/.claude \
+  && pass "claude-code: the group's own folder is made before docker makes it as root, and the rest of ~/.claude is the group's" \
+  || fail "claude-code: the group's folder ($(ls -ld "$cs_dir" 2>&1); $(cs_shown))"
+# What the group's folder holds is left as it is, and its mode.
+printf 'old\n' > "$cs_dir/340.json"; chmod 755 "$cs_dir"
+cs_run
+cs_alone && [[ "$(cs_tmpfs)" == "$cs_at:uid=$(id -u),gid=$(id -g),mode=0700 " && "$(cat "$cs_dir/340.json")" == old && "$(p_stat_mode "$cs_dir")" == 755 ]] \
+  && pass "claude-code: a folder that is there is not touched" \
+  || fail "claude-code: the group's folder was changed ($(ls -la "$cs_dir"); $(cs_shown))"
+rm -r "$cs_dir"
+# Another launch of the group makes the folder in the same moment: mkdir finds it there.
+printf '#!/usr/bin/env bash\nPATH=%q\nif [[ "$*" == %q ]]; then mkdir "$@"; fi\nexec mkdir "$@"\n' "${PATH#"$TMP/bin:"}" "$cs_dir" > "$TMP/bin/mkdir"; chmod +x "$TMP/bin/mkdir"
+cs_run; rm "$TMP/bin/mkdir"
+cs_alone && [[ -d "$cs_dir" ]] && pass "claude-code: two launches that make the group's folder at once both go on" \
+  || fail "claude-code: the folder made by another launch ($(cs_shown); $(tail -3 "$ERR" | tr '\n' ' '))"
+
+# What an agent can leave in the group's folder, and what protects it on the host: mounts that
+# would land where the tmpfs is. None does, whichever way the launch comes to it, and where
+# another mount of the launch shows the same folder, that one has them.
+cs_repo() { mkdir -p "$1/objects" "$1/refs/heads" "$1/hooks"; printf 'ref: refs/heads/main\n' > "$1/HEAD"; printf '[core]\n\trepositoryformatversion = 0\n%b' "${2:-}" > "$1/config"; }
+for v in launcher launcher-deep launcher-deep-ro launcher-outer repo-named repo-named-outer repo-mounted repo-twice repo-hooks repo-linked; do
+  rm -rf "$GROUP_ROOT/.claude" "$TMP/own" "$TMP/app"; mkdir -p "$cs_dir" "$TMP/app/sub"; cs_want=""
+  case "$v" in
+    launcher) cs_launcher "$cs_dir/x"; cs_launcher "$cs_dir/y" ;;
+    # Too deep for the search from ~/.claude, and found through another mount.
+    launcher-deep) cs_launcher "$cs_dir/1/2/3/4/5/6/7/l"; export EXTRA_MOUNTS="$cs_dir/1/2/3/4/5/6/7"; cs_want="$cs_dir/1/2/3/4/5/6/7/l:/workspace/7/l:ro" ;;
+    launcher-deep-ro) cs_launcher "$cs_dir/1/2/3/4/5/6/7/l"; export EXTRA_MOUNTS="$cs_dir/1/2/3/4/5/6/7:ro"; cs_want="$cs_dir/1/2/3/4/5/6/7:/workspace/7:ro" ;;
+    # Too deep for the search of the outer mount, and found from ~/.claude.
+    launcher-outer) cs_launcher "$cs_dir/1/2/3/4/l"; export EXTRA_MOUNTS="$GROUP_ROOT"; cs_want="$cs_dir/1/2/3/4/l:/workspace/default/.claude/sessions/1/2/3/4/l:ro" ;;
+    # The host's git uses it: a .git file of the project names it.
+    repo-named) cs_repo "$cs_dir/r.git"; printf 'gitdir: %s\n' "$cs_dir/r.git" > "$TMP/app/sub/.git" ;;
+    repo-named-outer) cs_repo "$cs_dir/r.git"; printf 'gitdir: %s\n' "$cs_dir/r.git" > "$TMP/app/sub/.git"; export EXTRA_MOUNTS="$GROUP_ROOT"
+      cs_want="$cs_dir/r.git/config:/workspace/default/.claude/sessions/r.git/config:ro" ;;
+    repo-mounted) cs_repo "$cs_dir/1/r/.git"; export EXTRA_MOUNTS="$cs_dir/1"; cs_want="$cs_dir/1/r/.git/config:/workspace/1/r/.git/config:ro" ;;
+    repo-twice) cs_repo "$cs_dir/1/r/.git"; printf 'gitdir: %s\n' "$cs_dir/1/r/.git" > "$TMP/app/sub/.git"; export EXTRA_MOUNTS="$cs_dir/1 $cs_dir/1/r"
+      cs_want="$cs_dir/1/r/.git/hooks:/workspace/r/.git/hooks:ro" ;;
+    # The group's ~/.claude is the repository, and its hooks for a push are in that folder.
+    repo-hooks) cs_repo "$GROUP_ROOT/.claude" '\thooksPath = sessions\n'; printf 'gitdir: %s\n' "$GROUP_ROOT/.claude" > "$TMP/app/sub/.git"
+      cs_want="$GROUP_ROOT/.claude/config:/home/dev/.claude/config:ro" ;;
+    # A ~/.claude that is a link out of the group is searched for repositories.
+    repo-linked) cs_repo "$cs_dir/r/.git"; mv "$GROUP_ROOT/.claude" "$TMP/own"; ln -s "$TMP/own" "$GROUP_ROOT/.claude" ;;
+  esac
+  cs_run; unset EXTRA_MOUNTS
+  cs_alone && { [[ -z "$cs_want" ]] || grep -qxF -- "$cs_want" "$CAPTURE"; } \
+    && pass "claude-code: what protects what is in the group's folder lands at no place of the tmpfs ($v)" \
+    || fail "claude-code: what is in the group's folder, $v ($(cs_shown); wanted: $cs_want; $(grep ERROR "$ERR"))"
+done
+# Where letters count, a folder in other letters is another one: the container reaches it, and
+# a launcher in it is read-only. (Where they do not: tests/test-git-internals-ro-casefold.sh.)
+rm -rf "$GROUP_ROOT/.claude" "$TMP/app"; mkdir -p "$cs_dir" "$TMP/app"; cs_launcher "$GROUP_ROOT/.claude/Sessions/x"
+if [[ -d "$cs_dir/x" ]]; then printf 'SKIP: letters do not count here\n'
+else
+  cs_run
+  cs_alone && grep -qxF -- "$GROUP_ROOT/.claude/Sessions/x:/home/dev/.claude/Sessions/x:ro" "$CAPTURE" \
+    && pass "claude-code: a launcher in .claude/Sessions, another folder here, is read-only" \
+    || fail "claude-code: a launcher in .claude/Sessions ($(grep -F Sessions "$CAPTURE" | tr '\n' ' '))"
+fi
+# And nothing else is another than with an image that gets no tmpfs, whose mounts are those of
+# the launcher before there was one: the same flags but for the tmpfs, its variable, and what
+# is different at each launch.
+cs_flags() { grep -v "^-e\$\|^--tmpfs\$\|^$cs_at:uid=\|^AI_CLAUDE_SESSIONS=\|/run/ai-launcher\|^AI_LAUNCHER_ANCHOR=\|tmpslot=\|^AI_AGENT_TMPDIR=" "$CAPTURE"; }
+rm -rf "$GROUP_ROOT/.claude" "$TMP/app"; cs_repo "$TMP/app/.git"; cs_repo "$GROUP_ROOT/.claude/plugins/p.git"; printf 'gitdir: %s\n' "$GROUP_ROOT/.claude/plugins/p.git" > "$GROUP_ROOT/.claude/plugins/.git"
+mkdir "$TMP/app/sub"; printf 'gitdir: %s\n' "$GROUP_ROOT/.claude/plugins/p.git" > "$TMP/app/sub/.git"; cs_launcher "$TMP/app/.ai-containers"; cs_launcher "$GROUP_ROOT/.claude/l"
+export CONTAINER_NAME=cs; FAKE_SESSIONS_LABEL="" cs_run; FAKE_SESSIONS_LABEL="" cs_run; cs_shared && cs_flags > "$TMP/cs.without"
+cs_run; unset CONTAINER_NAME; cs_alone && cs_flags > "$TMP/cs.with"
+[[ "$(grep -c ':ro$' "$TMP/cs.with")" -ge 8 ]] && cmp -s "$TMP/cs.without" "$TMP/cs.with" \
+  && pass "claude-code: the flags for docker are the same as without the tmpfs, but for it" \
+  || fail "claude-code: other flags than without the tmpfs ($(diff "$TMP/cs.without" "$TMP/cs.with" | head -5 | tr '\n' ' '))"
+rm -rf "$GROUP_ROOT/.claude" "$TMP/app"; mkdir -p "$GROUP_ROOT/.claude" "$TMP/app"
+
+# A link, or a file: docker would mount the tmpfs wherever the link leads, so the launch is refused.
+for v in link dangling-link file; do
+  case "$v" in link) ln -s /tmp "$cs_dir" ;; dangling-link) ln -s nowhere "$cs_dir" ;; file) : > "$cs_dir" ;; esac
+  cs_run
+  [[ "$RC" -ne 0 && ! -s "$CAPTURE" && ! -e "$GROUP_ROOT/.claude/nowhere" ]] && grep -qF "ERROR: $cs_dir is not a directory" "$ERR" \
+    && pass "claude-code: a $v in place of the group's folder refuses the launch, and is named" \
+    || fail "claude-code: a $v in place of the group's folder ($(cs_shown))"
+  rm "$cs_dir"
+done
+# A mount of your own at that place, or below it, however it is written: no tmpfs, so that what
+# is in it is found and protected as in any other, and the launch names it.
+for v in .claude/sessions .claude/sessions/ .claude//sessions .claude/./sessions .claude/x/../sessions .claude/sessions/sub .claude//sessions/./sub .claude/sessions/x/../sub; do
+  printf 'repo=acme/own\nconfig_dir=%s\n' "$v" > "$TOOLS_D_DIR/own.conf"
+  cs_conf claude-code=ON own=ON; mkdir -p "$GROUP_ROOT/.claude/x" "$cs_dir/x"; cs_launcher "$cs_dir/sub/deep/l"; cs_run
+  cs_src="$cs_dir"; [[ "$v" != *sub ]] || cs_src="$cs_dir/sub"
+  cs_shared && mounted "$cs_src" "/home/dev/$v" && grep -qF "NOTE: the group shares ~/.claude/sessions, as before: $cs_src at /home/dev/$v is mounted there" "$ERR" \
+    && grep -qE -- "^$cs_dir/sub/deep/l:/home/dev/.*/deep/l:ro\$" "$CAPTURE" \
+    && pass "claude-code: with config_dir=$v the group shares the folder, and a launcher in it is read-only" \
+    || fail "claude-code: config_dir=$v ($(cs_shown))"
+  rm -rf "$GROUP_ROOT/.claude"
+done
+# One beside it is no such mount.
+printf 'repo=acme/own\nconfig_dir=.claude/sessions2\n' > "$TOOLS_D_DIR/own.conf"; cs_run
+cs_alone && mounted "$GROUP_ROOT/.claude/sessions2" /home/dev/.claude/sessions2 \
+  && pass "claude-code: a mount beside that place leaves the container its own folder" || fail "claude-code: config_dir=.claude/sessions2 ($(cs_shown))"
+rm -r "$TOOLS_D_DIR/own.conf" "$GROUP_ROOT/.claude"
+cs_conf claude-code=OFF; cs_run
+unset FAKE_SESSIONS_LABEL
+cs_shared && [[ ! -e "$GROUP_ROOT/.claude" ]] \
+  && pass "claude-code=OFF: no folder and no tmpfs" || fail "claude-code=OFF ($(cs_shown); $(ls -ld "$GROUP_ROOT/.claude" 2>&1))"
 teardown
 # GITLAB_TOKEN and GITLAB_HOST, which glab reads, go in only where the project
 # turned glab on: a token exported on the host for other tools is not handed to
