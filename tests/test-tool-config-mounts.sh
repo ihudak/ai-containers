@@ -79,6 +79,8 @@ EOF
 #!/usr/bin/env bash
 source "$REPO_DIR/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 [[ "\$1" == volume ]] && exec bash "$REPO_DIR/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
+# An image that has the label of the check of ~/.claude/sessions, or has another or none, where set.
+if [[ "\$1 \$2" == "image inspect" && "\$*" == *'"ai-containers.claude-sessions"'* && -n "\${FAKE_SESSIONS_LABEL+x}" ]]; then printf '%s\n' "\$FAKE_SESSIONS_LABEL"; exit 0; fi
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
   prev=""
@@ -585,11 +587,23 @@ cs_tmpfs() { awk 'prev == "--tmpfs" { printf "%s ", $0 } { prev = $0 }' "$CAPTUR
 cs_told() { grep '^AI_CLAUDE_SESSIONS=' "$CAPTURE.env"; }
 cs_run() { : > "$CAPTURE"; : > "$CAPTURE.env"; run_sandbox "$TMP/app"; }
 cs_conf claude-code=ON
+# Only for an image whose entrypoint looks where the tmpfs landed, which its label says. With
+# any other the group shares the folder as before, a link and all, and one line says so.
+mkdir -p "$GROUP_ROOT/.claude"
+for v in none other unasked; do
+  case "$v" in none) export FAKE_SESSIONS_LABEL="" ;; other) export FAKE_SESSIONS_LABEL="<no value>" ;; unasked) unset FAKE_SESSIONS_LABEL ;; esac
+  cs_run; cs_made="$([[ ! -e "$cs_dir" ]] || echo made)"
+  ln -s /tmp "$cs_dir"; cs_first="$RC$(cs_tmpfs)$(cs_told)"; cs_said="$(grep -c '^NOTE: .*~/.claude/sessions.*\./build\.sh' "$ERR")"; cs_run; rm "$cs_dir"
+  [[ "$cs_first|$cs_made|$cs_said|$RC$(cs_tmpfs)$(cs_told)" == "0||1|0" && -s "$CAPTURE" ]] && mounted "$GROUP_ROOT/.claude" /home/dev/.claude \
+    && pass "claude-code: an image without the check ($v) gets no tmpfs, and the launch says so and goes on" \
+    || fail "claude-code: an image without the check, $v ($cs_first|$cs_made|$cs_said|$RC$(cs_tmpfs)$(cs_told); $(grep -F sessions "$ERR" | tr '\n' ' '))"
+done
+export FAKE_SESSIONS_LABEL=checked
 ( umask 022; SANDBOX_UID=4242 SANDBOX_GID=4343 cs_run; printf '%s' "$RC" > "$TMP/cs.rc" )
 [[ "$(cat "$TMP/cs.rc")" == 0 && "$(cs_tmpfs)" == "$cs_at:uid=4242,gid=4343,mode=0700 " ]] \
   && pass "claude-code: the container gets a ~/.claude/sessions of its own, the sandbox user's alone" \
   || fail "claude-code: no ~/.claude/sessions of its own (rc=$(cat "$TMP/cs.rc"); tmpfs: '$(cs_tmpfs)')"
-[[ "$(cs_told)" == "AI_CLAUDE_SESSIONS=$cs_at" ]] \
+[[ "$(cs_told)" == "AI_CLAUDE_SESSIONS=$cs_at" ]] && ! grep -qF build.sh <(grep -F sessions "$ERR") \
   && pass "claude-code: the container's start-up is told which folder to check" || fail "claude-code: AI_CLAUDE_SESSIONS ('$(cs_told)')"
 [[ -d "$cs_dir" && ! -L "$cs_dir" && "$(p_stat_mode "$cs_dir")" == 700 ]] && mounted "$GROUP_ROOT/.claude" /home/dev/.claude \
   && pass "claude-code: the group's own folder is made before docker makes it as root, and the rest of ~/.claude is the group's" \
@@ -633,6 +647,7 @@ for v in .claude/sessions .claude/sessions/; do
 done
 rm -r "$TOOLS_D_DIR/own.conf" "$GROUP_ROOT/.claude"
 cs_conf claude-code=OFF; cs_run
+unset FAKE_SESSIONS_LABEL
 [[ "$RC" -eq 0 && -s "$CAPTURE" && -z "$(cs_tmpfs)$(cs_told)" && ! -e "$GROUP_ROOT/.claude" ]] \
   && pass "claude-code=OFF: no folder and no tmpfs" || fail "claude-code=OFF (rc=$RC; tmpfs: '$(cs_tmpfs)'; $(ls -ld "$GROUP_ROOT/.claude" 2>&1))"
 teardown

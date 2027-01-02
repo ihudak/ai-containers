@@ -1314,6 +1314,10 @@ COPY allowlist-domains.txt /tmp/
 COPY allowlist-cidrs.txt /tmp/
 COPY allowlist-proxy-domains.txt /tmp/
 COPY entrypoint.sh /entrypoint.sh
+# This one looks where a container's own ~/.claude/sessions landed
+# (entrypoint.sh: `verify_claude_sessions()`). sandbox.sh asks for this label, and mounts
+# none into an image without it, so neither of the two may be here alone.
+LABEL ai-containers.claude-sessions=checked
 RUN chmod +x /usr/local/bin/refresh-ipset-allowlist.sh \
   /usr/local/bin/capture-agent-destinations.sh \
   /usr/local/bin/capture-blocked-traffic.sh \

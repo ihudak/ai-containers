@@ -216,14 +216,19 @@ What to know:
   does not notice that, and it could not before either: both write into one file, and
   messages can be missing later. To go on from there in a second container, make a
   copy of it: `claude --resume <session-id> --fork-session`.
-- **Every project of the group needs this version.** A container that an older launcher
-  has started goes on using the group's folder. Run `./sync-to-projects.sh`, build, and
-  launch again.
+- **Every project of the group needs this version, and an image built with it.** Run
+  `./sync-to-projects.sh`, then `./build.sh`, and launch again. A container from an older
+  launcher, or with an older image, goes on using the group's folder; for an older image
+  the launch says so in a `NOTE:`.
 - **Old files stay on the host** in `~/.ai-containers/<group>/.claude/sessions`. No new
   container sees them. When no container from an older launcher runs any more, you can
   delete them: `rm -f ~/.ai-containers/<group>/.claude/sessions/*`. Delete the files
   only, not the folder: a container that runs would lose its own folder with it, and
   use the group's until you launch it again.
+- **In a group where `.claude` belongs to another user** (a project with another
+  `SANDBOX_UID`, say), the launch cannot make that folder. Docker makes it then, and
+  leaves an empty `sessions` there that belongs to root. A container with its own folder
+  does not mind, but in one that still shares it, Claude Code cannot write there.
 - **That folder has to be a real one.** If it is a link or a file, the launch is refused
   and says which one to remove. If a tool of yours has this folder as its `config_dir=`
   (in `tools.d/`), that one is mounted, and a `NOTE:` says so.

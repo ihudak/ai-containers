@@ -16,8 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reads it. Now each container has this folder for itself, in memory. Everything else in
   `~/.claude` stays shared: the login, the settings, the plugins and the conversations.
   `claude agents --json` now shows the sessions of its own container only. Run
-  `./sync-to-projects.sh`, build, and launch again, in every project of the group: a
-  container from before goes on using the shared folder. What lies in there now is left
+  `./sync-to-projects.sh`, then `./build.sh`, and launch again, in every project of the
+  group: a container from before goes on using the shared folder, and so does one with an
+  image from before, which a `NOTE:` says at the launch. What lies in there now is left
   as it is; `docs/groups.md`, *Claude Code's list of open sessions*, says when you can
   delete it. Case `515-claude-sessions-own-to-each`.
 

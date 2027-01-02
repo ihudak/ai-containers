@@ -492,6 +492,13 @@ rm "$cs_mi"; out="$(cs_check "$cs_at")"; rc=$?
 first="$(grep -nE '^(verify_claude_sessions|case "\$mode" in)$' "$REPO_DIR/entrypoint.sh" | cut -d: -f2 | tr '\n' ' ')"
 [[ "$first" == "verify_claude_sessions case \"\$mode\" in " ]] \
   && pass "verify_claude_sessions runs before any mode does anything" || fail "verify_claude_sessions wiring (order: $first)"
+# The launcher asks an image for its label before it gives a container that tmpfs: it has to
+# stand in the Dockerfile that ships this entrypoint, and be the one that the launcher wants.
+cs_label="$(sed -n 's/^LABEL \(ai-containers\.claude-sessions\)=\(.*\)$/\1 \2/p' "$REPO_DIR/Dockerfile")"
+[[ "$cs_label" == "ai-containers.claude-sessions checked" ]] && grep -qx 'COPY entrypoint.sh /entrypoint.sh' "$REPO_DIR/Dockerfile" \
+  && grep -qF "'{{index .Config.Labels \"${cs_label% *}\"}}'" "$REPO_DIR/sandbox.sh" \
+  && pass "the image's label says that its entrypoint has the check, and the launcher asks for it" \
+  || fail "the label of the check (Dockerfile: '$cs_label')"
 
 # ── the restricted firewall's rules, in order, by EXECUTION ────────────────────
 # apply_restricted_firewall is run with recording iptables/ip6tables, its

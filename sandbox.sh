@@ -11142,12 +11142,16 @@ run_container() {
   # docker would make it as root. Where it is a link, docker would set the tmpfs up
   # wherever that leads in the container, which the agent of another one can choose: the
   # launch is refused, and the entrypoint looks where the mount landed, should one be put
-  # there after this (entrypoint.sh: `verify_claude_sessions()`).
+  # there after this (entrypoint.sh: `verify_claude_sessions()`). So only an image that says
+  # it has that look gets one (Dockerfile: `LABEL ai-containers.claude-sessions=checked`):
+  # one from before, or one that cannot be asked, shares the folder as it did.
   local sessions_env=()
   if is_enabled claude-code; then
     local _cs="$group_root/.claude/sessions" _cs_at="$dev_home/.claude/sessions"
     if [[ -n "${_bind_what[$_cs_at]:-}${_bind_what[$_cs_at/]:-}" ]]; then
       printf 'NOTE: a tool of yours mounts ~/.claude/sessions (config_dir), so this container gets none of its own.\n' >&2
+    elif [[ "$(docker image inspect --format '{{index .Config.Labels "ai-containers.claude-sessions"}}' "$image_name" 2>/dev/null)" != checked ]]; then
+      printf 'NOTE: the group shares ~/.claude/sessions, as before: this image is too old for a container to have its own. ./build.sh ends that.\n' >&2
     else
       if [[ ! -e "$_cs" && ! -L "$_cs" ]]; then ( umask 077; mkdir "$_cs" ) 2>/dev/null || true; fi
       if [[ -L "$_cs" || ( -e "$_cs" && ! -d "$_cs" ) ]]; then
