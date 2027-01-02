@@ -291,6 +291,17 @@ printf 'WORKFLOWS_ANSWER_RECOMMENDED=threats\n' > "$LOCAL"
 out_w="$( ( unset WORKFLOWS_ANSWER_RECOMMENDED; apply; printf 'GOT %s\n' "${WORKFLOWS_ANSWER_RECOMMENDED:-}" ) 2>&1 )"
 grep -qxF 'GOT threats' <<<"$out_w" && pass "  … and sandbox.local.env can" || fail "sandbox.local.env and WORKFLOWS_ANSWER_RECOMMENDED (got: $(tr '\n' '|' <<<"$out_w"))"
 rmk
+# WORKFLOWS_FABLE_ESCALATION decides what a session costs you: the same.
+mk
+printf 'WORKFLOWS_FABLE_ESCALATION=always\n' > "$PORTABLE"
+out_w="$( ( unset WORKFLOWS_FABLE_ESCALATION; apply; printf 'GOT %s\n' "${WORKFLOWS_FABLE_ESCALATION:-}" ) 2>&1 )"
+grep -qxF 'GOT ' <<<"$out_w" && grep -qF 'a shared sandbox.env cannot set what exposes' <<<"$out_w" \
+  && pass "a committed sandbox.env cannot set WORKFLOWS_FABLE_ESCALATION, and that it is this machine's to set is said" \
+  || fail "sandbox.env and WORKFLOWS_FABLE_ESCALATION (got: $(tr '\n' '|' <<<"$out_w"))"
+printf 'WORKFLOWS_FABLE_ESCALATION=never\n' > "$LOCAL"
+out_w="$( ( unset WORKFLOWS_FABLE_ESCALATION; apply; printf 'GOT %s\n' "${WORKFLOWS_FABLE_ESCALATION:-}" ) 2>&1 )"
+grep -qxF 'GOT never' <<<"$out_w" && pass "  … and sandbox.local.env can" || fail "sandbox.local.env and WORKFLOWS_FABLE_ESCALATION (got: $(tr '\n' '|' <<<"$out_w"))"
+rmk
 # AI_MACHINE_NAME names this machine (the status line shows it): a committed
 # sandbox.env cannot set it for everyone, sandbox.local.env can.
 mk
