@@ -1316,7 +1316,9 @@ COPY allowlist-proxy-domains.txt /tmp/
 COPY entrypoint.sh /entrypoint.sh
 # This one looks where a container's own ~/.claude/sessions landed
 # (entrypoint.sh: `verify_claude_sessions()`). sandbox.sh asks for this label, and mounts
-# none into an image without it, so neither of the two may be here alone.
+# none into an image without it, so neither of the two may be here alone: where the
+# entrypoint does not call the check, the build ends.
+RUN grep -qx verify_claude_sessions /entrypoint.sh || { echo 'ERROR: /entrypoint.sh does not call verify_claude_sessions, which the label ai-containers.claude-sessions promises.' >&2; exit 1; }
 LABEL ai-containers.claude-sessions=checked
 RUN chmod +x /usr/local/bin/refresh-ipset-allowlist.sh \
   /usr/local/bin/capture-agent-destinations.sh \

@@ -624,16 +624,25 @@ verify_launcher_mounts() {
 # allowlist there that the refresh loop reads. So the kernel is asked, and once, where the mount
 # landed: what stands at the path itself the same container can change between two looks at it.
 verify_claude_sessions() {
-  local LC_ALL=C at="${AI_CLAUDE_SESSIONS:-}" line where
+  local LC_ALL=C at="${AI_CLAUDE_SESSIONS:-}" line where dev root here
   [[ -n "$at" ]] || return 0
+  here="$(stat -c '%Hd:%Ld' "$at" 2>/dev/null || true)"   # of a link, its own
   # <id> <parent> <device> <root> <mount point> <options>... - <type> <source> <options>, with a
   # blank, a tab, a line feed and a backslash in a name as \040, \011, \012 and \134.
   while IFS= read -r line; do
     [[ "${line#* - }" == "tmpfs "* ]] || continue
-    read -r _ _ _ _ where _ <<<"$line"
+    read -r _ _ dev root where _ <<<"$line"
+    # The container's own is mounted from its top. Where the group lies on a tmpfs of the host,
+    # what is mounted from it is of this type as well, but from a folder in it.
+    [[ "$root" == / ]] || continue
     where="${where//\\040/ }"; where="${where//\\011/$'\t'}"; where="${where//\\012/$'\n'}"
     where="${where//\\134/$'\\'}"   # last: what it makes is no escape
     if [[ "$where" == "$at" ]]; then return 0; fi
+    # In a folder that ignores case the kernel names it as it is on the disk, Sessions say
+    # (measured). It is that one where it lies in the same folder, and what is at the path has
+    # its device number. The number alone says little: all that is mounted from a group on a
+    # tmpfs has the same one, and so has a link that another container put at the path.
+    if [[ "${where%/*}" == "${at%/*}" && "$dev" == "$here" ]]; then return 0; fi
   done < /proc/self/mountinfo
   printf 'ERROR: %s is not the folder of its own that the launcher gave this container; refusing\n' "$at" >&2
   printf '       to start. Another container of the group may have put a link in its place. Stop the\n' >&2

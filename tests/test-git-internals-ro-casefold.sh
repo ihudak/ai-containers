@@ -586,5 +586,51 @@ else
 fi
 rm -rf "$TMP/r150" "$U150"
 
+# ── A container's own ~/.claude/sessions, where the group's folder has it in other letters ──
+# The tmpfs goes to `sessions`, and what protects a launcher or a repository in there to the
+# name on the disk, or the one that a config writes. Here the container's kernel takes both
+# for one place, and the entrypoint would refuse to start; with a Mac's file sharing it can
+# take them for two, and the agent would reach what the tmpfs is to hide. So nothing is taken
+# out, and the group shares the folder (sandbox.sh: `_lies_aliased()`).
+CG="$HOME/.ai-containers/default/.claude"; cat=/home/tester/.claude
+printf 'claude-code=ON\n' > "$SANDBOX_CONF"; export FAKE_SESSIONS_LABEL=checked
+c_places() { { mounts | sed 's/:r[ow]$//; s/.*://'; tr '\0' '\n' < "$CAPTURE.manifest"; } | grep "^$cat/" | sort -u | tr '\n' ' '; }
+c_tmpfs() { awk 'prev == "--tmpfs" { print } { prev = $0 }' "$CAPTURE"; }
+c_shared() { [[ "$LAUNCH_RC" == 0 && -s "$CAPTURE" && -z "$(c_tmpfs)" ]] && ! grep -q '^AI_CLAUDE_SESSIONS=' "$CAPTURE" && grep -qF 'NOTE: the group shares ~/.claude/sessions, as before: ' "$ERR"; }
+for v in Sessions SESSIONS $'\xc5\xbfe\xc5\xbf\xc5\xbfions'; do
+  rm -rf "$CG"; mkdir -p "$CG/$v"
+  if [[ ! -d "$CG/sessions" ]]; then printf 'NOTE: a folder %s is not sessions here; not run\n' "$v"; continue; fi
+  launch ..
+  [[ "$LAUNCH_RC" == 0 && "$(c_tmpfs)" == "$cat/sessions:"* && -z "$(c_places)" ]] \
+    && pass "a group's folder $v with nothing to protect in it: the container has its own" \
+    || fail "a group's folder $v (rc=$LAUNCH_RC; tmpfs: $(c_tmpfs); also at: $(c_places); $(grep -F ERROR "$ERR" | head -1))"
+  mkdir "$CG/$v/x"; : > "$CG/$v/x/sandbox.sh"; : > "$CG/$v/x/sandbox-common.sh"
+  launch ..
+  c_shared && has_mount "$CG/$v/x:$cat/$v/x:ro" \
+    && pass "a launcher in a group's folder $v is read-only, and the group shares the folder" \
+    || fail "a launcher in a group's folder $v (rc=$LAUNCH_RC; tmpfs: $(c_tmpfs); at: $(c_places); $(grep -F sessions "$ERR" | head -1))"
+done
+# The group's ~/.claude as a repository, whose hooks for a push are in that folder.
+rm -rf "$CG" "$PROJ/csub"; "${G[@]}" init -q --bare "$CG" && mkdir "$CG/sessions" "$PROJ/csub" && "${G[@]}" config --file "$CG/config" core.hooksPath SESSIONS \
+  && printf 'gitdir: %s\n' "$CG" > "$PROJ/csub/.git" || { printf 'SCAFFOLD-FAILED: hooks in other letters\n'; exit 1; }
+launch ..
+c_shared && has_mount "$CG/SESSIONS:$cat/SESSIONS:ro" \
+  && pass "core.hooksPath in other letters is read-only, and the group shares the folder" \
+  || fail "core.hooksPath in other letters (rc=$LAUNCH_RC; tmpfs: $(c_tmpfs); at: $(c_places))"
+# In the letters that the tmpfs has, nothing is left of what would land there.
+rm -rf "$CG" "$PROJ/csub"; mkdir -p "$CG/sessions/x"; : > "$CG/sessions/x/sandbox.sh"; : > "$CG/sessions/x/sandbox-common.sh"
+launch ..
+[[ "$LAUNCH_RC" == 0 && "$(c_tmpfs)" == "$cat/sessions:"* && -z "$(c_places)" ]] \
+  && pass "a launcher in a group's folder sessions, where case is ignored: the container has its own" \
+  || fail "a launcher in sessions (rc=$LAUNCH_RC; tmpfs: $(c_tmpfs); also at: $(c_places))"
+# A mount of your own there, in other letters: the group shares the folder.
+rm -rf "$CG" "$PROJ/csub"; printf 'repo=acme/own\nconfig_dir=.claude/SESSIONS/sub\n' > "$LAUNCHER/tools.d/own.conf"; printf 'claude-code=ON\nown=ON\n' > "$SANDBOX_CONF"
+mkdir -p "$CG/Sessions/sub/x"; : > "$CG/Sessions/sub/x/sandbox.sh"; : > "$CG/Sessions/sub/x/sandbox-common.sh"
+launch ..
+c_shared && [[ "$(c_places)" == *"$cat/SESSIONS/sub/x "* ]] && grep -q '^NOTE: the group shares ~/.claude/sessions.*SESSIONS/sub is mounted there' "$ERR" \
+  && pass "a config_dir there in other letters: the group shares the folder, and the launch says so" \
+  || fail "a config_dir in other letters (rc=$LAUNCH_RC; tmpfs: $(c_tmpfs); at: $(c_places); $(grep -F sessions "$ERR" | head -1))"
+rm -rf "$LAUNCHER/tools.d/own.conf" "$CG"; : > "$SANDBOX_CONF"; unset FAKE_SESSIONS_LABEL
+
 printf '\n%d failure(s)\n' "$fails"
 exit "$fails"

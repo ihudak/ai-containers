@@ -2,15 +2,14 @@
 # what: the tmpfs over ~/.claude/sessions gets no owner and no mode, so docker makes it root's and open to all, where Claude Code has the folder for its user alone
 #
 diff --git a/sandbox.sh b/sandbox.sh
-index 84d1cf4a..a6536b88 100755
 --- a/sandbox.sh
 +++ b/sandbox.sh
-@@ -11155,7 +11155,7 @@ run_container() {
+@@ -11398,7 +11398,7 @@
          printf '       launch. Remove it on the host; the next launch makes the directory.\n' >&2
          exit 1
        fi
--      config_mount_flags+=(--tmpfs "$_cs_at:uid=${SANDBOX_UID:-$(id -u)},gid=${SANDBOX_GID:-$(id -g)},mode=0700")
-+      config_mount_flags+=(--tmpfs "$_cs_at")  # MUTATION: no owner and no mode
+-      sessions_flags=(--tmpfs "$_cs_at:uid=${SANDBOX_UID:-$(id -u)},gid=${SANDBOX_GID:-$(id -g)},mode=0700")
++      sessions_flags=(--tmpfs "$_cs_at")  # MUTATION: no owner and no mode
        sessions_env=(-e "AI_CLAUDE_SESSIONS=$_cs_at")
      fi
    fi

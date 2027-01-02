@@ -55,6 +55,8 @@ cat > "$TMP/bin/docker" <<DOCKER
 source "$ROOT/tests/lib-docker-mounts.sh"; mounts_as_v "\$@"; set -- "\${MOUNTS_AS_V[@]}"
 printf '%s\n' "\$*" >> "$CAPTURE.calls"
 [[ "\$1" == volume ]] && exec bash "$ROOT/tests/lib-fake-docker-volume.sh" "$TMP/volumes" "\$@"
+# An image that has the label of the check of ~/.claude/sessions, where set.
+if [[ "\$1 \$2" == "image inspect" && "\$*" == *'"ai-containers.claude-sessions"'* ]]; then printf '%s\n' "\${FAKE_SESSIONS_LABEL:-}"; exit 0; fi
 if [[ "\$1" == "run" ]]; then
   shift; printf '%s\n' "\$@" > "$CAPTURE"
   prev=""
