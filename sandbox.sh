@@ -3790,8 +3790,11 @@ container_env_filter() {
     elif env_key_denied "$name"; then why="$name acts on the container's first process before it can be set aside"
     elif [[ -n "${launcher[$name]:-}" ]]; then
       [[ "$line" == *=* ]] || continue               # a bare one asks for just that
-      # The plugins' documentation has a project set this one here: both is usual.
-      [[ "$name" != WORKFLOWS_ANSWER_RECOMMENDED || "${line#*=}" != "${WORKFLOWS_ANSWER_RECOMMENDED:-}" ]] || continue
+      # The plugins' settings: a project sets them here as well, so both is usual.
+      case "$name" in
+        WORKFLOWS_ANSWER_RECOMMENDED|WORKFLOWS_FABLE_ESCALATION)
+          [[ "${line#*=}" != "${!name:-}" ]] || continue ;;
+      esac
       why="the launcher sets $name itself"
       [[ "$name" != GITLAB_HOST ]] || why+=": set it beside GITLAB_TOKEN, in sandbox.local.env or your shell"
     elif [[ "$line" != *=* && -z "${passthrough[$name]:-}" ]] \
@@ -11753,6 +11756,8 @@ run_container() {
     ${GIT_USER_INITIALS:+-e GIT_USER_INITIALS="$GIT_USER_INITIALS"}
     # Whether their sessions take the recommended answer by themselves, the same way.
     ${WORKFLOWS_ANSWER_RECOMMENDED:+-e WORKFLOWS_ANSWER_RECOMMENDED="$WORKFLOWS_ANSWER_RECOMMENDED"}
+    # And whether they write high-risk code on the dearer model.
+    ${WORKFLOWS_FABLE_ESCALATION:+-e WORKFLOWS_FABLE_ESCALATION="$WORKFLOWS_FABLE_ESCALATION"}
     ${copilot_token:+-e COPILOT_GITHUB_TOKEN}
     ${gitlab_env[@]+"${gitlab_env[@]}"}
     ${heroku_env[@]+"${heroku_env[@]}"}

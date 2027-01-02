@@ -185,6 +185,30 @@ WORKFLOWS_ANSWER_RECOMMENDED=off launch
 warned 1 "the launcher sets WORKFLOWS_ANSWER_RECOMMENDED itself" && has_flag "WORKFLOWS_ANSWER_RECOMMENDED=off" && [[ "$(envfile)" == APP=1 ]] \
   && pass "E5 … with another one the host's wins, and that is said" \
   || fail "E5 WORKFLOWS_ANSWER_RECOMMENDED=off on the host — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
+# WORKFLOWS_FABLE_ESCALATION, whether they write high-risk code on the dearer model: the same.
+printf 'APP=1\n' > "$CENV"
+launch
+! grep -q 'WORKFLOWS_FABLE_ESCALATION' "$CAPTURE" && [[ "$(envfile)" == APP=1 ]] \
+  && pass "E5 WORKFLOWS_FABLE_ESCALATION that nothing sets is not passed" \
+  || fail "E5 WORKFLOWS_FABLE_ESCALATION unset — flags: $(grep FABLE "$CAPTURE" | tr '\n' ' ')"
+WORKFLOWS_FABLE_ESCALATION=never launch
+has_flag "WORKFLOWS_FABLE_ESCALATION=never" && ! grep -q 'WORKFLOWS_ANSWER_RECOMMENDED' "$CAPTURE" \
+  && pass "E5 the host's WORKFLOWS_FABLE_ESCALATION reaches the container, alone" \
+  || fail "E5 WORKFLOWS_FABLE_ESCALATION from the host is forwarded — flags: $(grep WORKFLOWS "$CAPTURE" | tr '\n' ' ')"
+printf 'WORKFLOWS_FABLE_ESCALATION=never\nAPP=1\n' > "$CENV"
+launch
+[[ "$(envfile)" == $'WORKFLOWS_FABLE_ESCALATION=never\nAPP=1' ]] && ! grep -q '^WORKFLOWS_FABLE_ESCALATION=' "$CAPTURE" \
+  && pass "E5 with no host value, a project's WORKFLOWS_FABLE_ESCALATION in container.env is passed" \
+  || fail "E5 WORKFLOWS_FABLE_ESCALATION from container.env without a host value — got: $(envfile | tr '\n' '|')"
+WORKFLOWS_FABLE_ESCALATION=never launch
+has_flag "WORKFLOWS_FABLE_ESCALATION=never" && [[ "$(envfile)" == APP=1 && "$(nwarnings)" == 0 ]] \
+  && pass "E5 … with the same value on the host it goes in once, and nothing is said" \
+  || fail "E5 WORKFLOWS_FABLE_ESCALATION twice the same — got: $(envfile | tr '\n' '|') stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
+# The value of the other setting is no value of this one.
+WORKFLOWS_ANSWER_RECOMMENDED=never WORKFLOWS_FABLE_ESCALATION=always launch
+warned 1 "the launcher sets WORKFLOWS_FABLE_ESCALATION itself" && has_flag "WORKFLOWS_FABLE_ESCALATION=always" && [[ "$(envfile)" == APP=1 ]] \
+  && pass "E5 … with another one the host's wins, and that is said" \
+  || fail "E5 WORKFLOWS_FABLE_ESCALATION=always on the host — stderr: $(grep WARNING "$ERR" | tr '\n' ' ')"
 # The host's GITLAB_TOKEN, passed for glab, goes to the server GITLAB_HOST names,
 # which the launcher therefore always passes with it. Five other names were each
 # measured to send it elsewhere all the same (glab 1.141.0), so container.env,

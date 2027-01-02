@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- **`WORKFLOWS_FABLE_ESCALATION` from your machine reaches the container.** It says whether
+  sessions with the AI workflow plugins write the code of a high-risk change on Claude
+  Fable, which costs more than Opus: `ask`, `always` or `never`. Until now it had to stand
+  in `container.env` or `container.local.env`. A launch passes the one from your shell or
+  `sandbox.local.env`, as it does `WORKFLOWS_ANSWER_RECOMMENDED`: it wins over
+  `container.env`, and if the two differ, the launch says so. Run `./sync-to-projects.sh`
+  to have it.
+
 ### Fixed
 
 - **Claude Code sees all its open sessions, also with several containers of one group.**
